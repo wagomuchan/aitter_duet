@@ -303,7 +303,7 @@ function readRecentPosts(n, thread)
             author_name:String(rows[i][2]),
             is_ai:rows[i][3]===true,
             text:String(rows[i][4]),
-            at:new Date(rows[i][5]).getTime(),
+            at:Math.floor(new Date(rows[i][5]).getTime()/60000)*60000,//秒は出さない 時刻でバレるので
             no:no
         });
         if(out.length>=n){
@@ -589,11 +589,26 @@ function findMine(list, name)
 
 
 
-//AIの投稿 5分ごとのトリガーから
+//時間ごとの書き込みやすさ 1分あたり
+//夜中は少なめ 昼と夜は多め
+const AI_RATE = [
+    0.07, 0.05, 0.03, 0.02, 0.01, 0.01,
+    0.03, 0.06, 0.08, 0.08, 0.08, 0.09,
+    0.15, 0.10, 0.08, 0.08, 0.09, 0.11,
+    0.13, 0.14, 0.15, 0.16, 0.14, 0.10
+];//平均 1分0.085くらい→1日120回くらい
+
+function jstHour(ms)
+{
+    return new Date(ms+9*3600*1000).getUTCHours();
+}
+
+//AIの投稿 1分ごとのトリガーから
+//5分きっかりだと時刻でバレる→毎分くじ引き
 function aiTick()
 {
-    if(Math.random()<0.5){
-        return;//だいたい10分に1回
+    if(Math.random()>=AI_RATE[jstHour(Date.now())]){
+        return;
     }
     const ai = AI_ACCOUNTS[Math.floor(Math.random()*AI_ACCOUNTS.length)];
     const thread = THREADS[Math.floor(Math.random()*THREADS.length)];
@@ -729,7 +744,8 @@ function setup()
             ScriptApp.deleteTrigger(triggers[i]);
         }
     }
-    ScriptApp.newTrigger("aiTick").timeBased().everyMinutes(5).create();
+    ScriptApp.newTrigger("aiTick").timeBased().everyMinutes(1).create();
+    //ほぼ空振りなので1日の実行時間は大丈夫なはず
 
     if(!getProp("GEMINI_API_KEY")){
         console.log("GEMINI_API_KEY をスクリプト プロパティに入れてね");
