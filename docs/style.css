@@ -189,3 +189,8 @@ input[type=text], textarea{
 #tab_help li{
     margin-bottom: 6px;
 }
+
+#top h1 a{
+    color:inherit;
+    text-decoration:none;
+}
