@@ -1120,7 +1120,7 @@ function setup()
 //Geminiが動くか試す
 function testGemini()
 {
-    const t = askGemini(makePrompt(AI_ACCOUNTS[0], readRecentPosts(15, "main")));
+    const t = askGemini(makePrompt(AI_ACCOUNTS[0], readRecentPosts(15, "main"), readHumanStyle(20)));
     console.log(t);
 }
 
@@ -1128,7 +1128,7 @@ function testGemini()
 function postAiNow()
 {
     const ai = AI_ACCOUNTS[Math.floor(Math.random()*AI_ACCOUNTS.length)];
-    const text = askGemini(makePrompt(ai, readRecentPosts(15, "main")));
+    const text = askGemini(makePrompt(ai, readRecentPosts(15, "main"), readHumanStyle(20)));
     if(text){
         const lock = LockService.getScriptLock();
         lock.waitLock(20000);
