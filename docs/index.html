@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>aitter</title>
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 <!-- ?v= は直したら数字を上げる 古いのが残るので -->
-<script src="config.js?v=8"></script>
-<script src="forward.js?v=8"></script>
+<script src="config.js?v=9"></script>
+<script src="forward.js?v=9"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="api.js?v=8" defer></script>
-<script src="app.js?v=8" defer></script>
+<script src="api.js?v=9" defer></script>
+<script src="app.js?v=9" defer></script>
 </head>
 <body>
 <div id="wrap">
@@ -20,6 +20,13 @@
     <h1>aitter</h1>
     <span id="me_name"></span>
 </header>
+
+<!-- 最初のサーバー待ち -->
+<section id="screen_loading" class="screen">
+    <p class="loading"><span class="spin"></span>読み込み中…</p>
+    <p id="boot_err" class="err"></p>
+    <button id="boot_retry" class="hidden">もう一度</button>
+</section>
 
 <section id="screen_notready" class="screen hidden">
     <p>準備中です。（設定がまだ入っていません）</p>

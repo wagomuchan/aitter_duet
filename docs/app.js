@@ -33,7 +33,7 @@ function $(id)
 
 function showScreen(name)
 {
-    const list = ["notready", "login", "register", "main"];
+    const list = ["loading", "notready", "login", "register", "main"];
     for(let i=0;i<list.length;i++){
         $("screen_"+list[i]).classList.add("hidden");
     }
@@ -43,6 +43,50 @@ function showScreen(name)
 function errText(code)
 {
     return ERR_MSG[code] || ("エラー: "+code);
+}
+
+//くるくる＋読み込み中
+function loading_el()
+{
+    const d = document.createElement("div");
+    d.className = "loading";
+    const sp = document.createElement("span");
+    sp.className = "spin";
+    d.appendChild(sp);
+    d.appendChild(document.createTextNode("読み込み中…"));
+    return d;
+}
+
+//押したボタンを待ち状態に
+function set_busy(btn, label)
+{
+    btn.dataset.label = btn.textContent;
+    btn.textContent = label;
+    btn.disabled = true;
+    btn.classList.add("busy");
+}
+
+function end_busy(btn)
+{
+    if(btn.dataset.label!=undefined){
+        btn.textContent = btn.dataset.label;
+        delete btn.dataset.label;
+    }
+    btn.disabled = false;
+    btn.classList.remove("busy");
+}
+
+//alertの代わり 数秒で消える
+function flash_err(btn, text)
+{
+    const foot = btn.parentNode;
+    const e = document.createElement("span");
+    e.className = "err";
+    e.textContent = text;
+    foot.appendChild(e);
+    setTimeout(function(){
+        e.remove();
+    }, 4000);
 }
 
 
@@ -126,10 +170,15 @@ function onCredential(resp)
 
 async function afterLogin()
 {
+    showScreen("loading");
+    $("boot_err").textContent = "";
+    $("boot_retry").classList.add("hidden");
     const me = await aitterApi.me();
     if(me.ok==false){
         if(me.error!="login"){
-            alert(errText(me.error));
+            //alert(errText(me.error));
+            $("boot_err").textContent = errText(me.error);
+            $("boot_retry").classList.remove("hidden");
         }
         return;
     }
@@ -166,9 +215,9 @@ async function doRegister()
         $("reg_err").textContent = errText("bad_name");
         return;
     }
-    $("reg_btn").disabled = true;
+    set_busy($("reg_btn"), "登録中…");
     const r = await aitterApi.register(name);
-    $("reg_btn").disabled = false;
+    end_busy($("reg_btn"));
     if(r.ok){
         myName = r.name;
         enterMain();
@@ -214,6 +263,10 @@ function enterMain()
     $("me_name").textContent = "ランキング名 @"+myName;
     showScreen("main");
     show_ads();
+    if(tlLoaded==false){
+        $("timeline").textContent = "";
+        $("timeline").appendChild(loading_el());
+    }
     loadTimeline();
     if(pollTimer==null){
         pollTimer = setInterval(function(){
@@ -248,12 +301,22 @@ function agoText(ms, now)
     return (d.getMonth()+1)+"月"+d.getDate()+"日";
 }
 
+let tlLoaded = false;//一度でも出たか
 async function loadTimeline()
 {
     const r = await aitterApi.timeline(threadId);
     if(r.ok==false){
+        if(tlLoaded==false){
+            //最初だけエラーを出す 2回目からは前のまま
+            const e = document.createElement("p");
+            e.className = "err loading";
+            e.textContent = errText(r.error)+"（30秒ごとにやり直します）";
+            $("timeline").textContent = "";
+            $("timeline").appendChild(e);
+        }
         return;
     }
+    tlLoaded = true;
     votesLeft = r.votes_left||0;
     $("my_status").textContent = "「AIだと思う」あと"+votesLeft+"回 ・ 今週 "+(r.my_score||0)+"点";
     drawTimeline(r.posts, r.now);
@@ -369,27 +432,28 @@ function drawLike(btn, liked, n)
 
 async function doLike(id, btn)
 {
-    btn.disabled = true;
+    set_busy(btn, "送信中…");
     const r = await aitterApi.like(id);
-    btn.disabled = false;
+    end_busy(btn);
     if(r.ok){
         drawLike(btn, r.liked, r.likes);
     }else{
-        alert(errText(r.error));
+        flash_err(btn, errText(r.error));
     }
 }
 
 async function doVote(id, btn)
 {
-    btn.disabled = true;
+    set_busy(btn, "送信中…");
     const r = await aitterApi.vote(id);
     if(r.ok || r.error=="already"){
+        btn.classList.remove("busy");
         btn.textContent = "AIだと思う 済";
         btn.classList.add("done");
         loadTimeline();//点と残り回数
     }else{
-        btn.disabled = false;
-        alert(errText(r.error));
+        end_busy(btn);
+        flash_err(btn, errText(r.error));
     }
 }
 
@@ -398,16 +462,17 @@ async function doReport(id, btn)
     if(confirm("この書き込みを通報しますか？（取り消せません）")==false){
         return;
     }
-    btn.disabled = true;
+    set_busy(btn, "送信中…");
     const r = await aitterApi.report(id);
     if(r.ok || r.error=="already"){
+        btn.classList.remove("busy");
         btn.textContent = "通報済み";
         if(r.hidden){
             loadTimeline();
         }
     }else{
-        btn.disabled = false;
-        alert(errText(r.error));
+        end_busy(btn);
+        flash_err(btn, errText(r.error));
     }
 }
 
@@ -423,8 +488,9 @@ async function doPost()
         $("post_err").textContent = errText("not_human");
         return;
     }
-    $("post_btn").disabled = true;
+    set_busy($("post_btn"), "書き込み中…");
     const r = await aitterApi.post(text, threadId);
+    end_busy($("post_btn"));
     if(r.ok){
         $("post_text").value = "";
         $("human_chk").checked = false;//毎回チェックし直し
@@ -470,7 +536,8 @@ function switchTab(name)
 async function loadRanking()
 {
     $("rank_list").textContent = "";
-    $("my_rank").textContent = "読み込み中…";
+    $("my_rank").textContent = "";
+    $("my_rank").appendChild(loading_el());
     const r = await aitterApi.ranking();
     if(r.ok==false){
         $("my_rank").textContent = errText(r.error);
@@ -567,6 +634,7 @@ function setupEvents()
     $("post_text").addEventListener("input", updateCount);
     $("human_chk").addEventListener("change", updateCount);
     $("logout_btn").addEventListener("click", logout);
+    $("boot_retry").addEventListener("click", afterLogin);
 
     const tabs = document.querySelectorAll(".tab");
     for(let i=0;i<tabs.length;i++){
