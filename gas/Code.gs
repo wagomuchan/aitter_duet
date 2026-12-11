@@ -392,6 +392,7 @@ function appendPost(author, isAi, text, thread)
     const no = nextNo(thread);
     getSheet("posts").appendRow([asText(id), asText(author.key), asText(author.name), isAi, asText(text), new Date(), asText(thread), no]);
     CacheService.getScriptCache().remove("timeline_"+thread);
+    note_post_time(isAi ? "ai_times" : "human_times");//AIの量決めに使う
     return id;
 }
 
@@ -589,25 +590,96 @@ function findMine(list, name)
 
 
 
-//時間ごとの書き込みやすさ 1分あたり
-//夜中は少なめ 昼と夜は多め
-const AI_RATE = [
+//AIの量は人間の書き込みに合わせる
+//人が少ないのにAIだけ書くと 全部通報で勝てちゃう
+//1時間の人間の書き込み数×AI_RATIO 上限 AI_CAP_PER_HOUR
+//スクリプト プロパティで変えられる
+const DEFAULT_AI_RATIO = 1;//人間1件にAI1件くらい
+const DEFAULT_AI_CAP_PER_HOUR = 20;//1日最大480回 Gemini無料枠に収める
+const HOUR_MS = 3600*1000;
+
+//時間帯のゆらぎ 平均1くらい
+//夜中は控えめ 昼と夜は多め
+const AI_MOOD = [
+    0.9, 0.7, 0.5, 0.4, 0.4, 0.4,
+    0.6, 0.8, 1.0, 1.0, 1.0, 1.1,
+    1.4, 1.1, 1.0, 1.0, 1.0, 1.1,
+    1.2, 1.3, 1.4, 1.5, 1.4, 1.2
+];
+/*const AI_RATE = [
     0.07, 0.05, 0.03, 0.02, 0.01, 0.01,
-    0.03, 0.06, 0.08, 0.08, 0.08, 0.09,
-    0.15, 0.10, 0.08, 0.08, 0.09, 0.11,
-    0.13, 0.14, 0.15, 0.16, 0.14, 0.10
-];//平均 1分0.085くらい→1日120回くらい
+    ...
+];*/
+//↑人がいなくても書いちゃう やめた
 
 function jstHour(ms)
 {
     return new Date(ms+9*3600*1000).getUTCHours();
 }
 
+function num_prop(k, def)
+{
+    const v = Number(getProp(k));
+    if(getProp(k)==null || !(v>=0)){
+        return def;
+    }
+    return v;
+}
+
+//直近1時間の書き込み時刻 プロパティに覚えとく
+//シートを毎分読むと重いので
+function read_times(k)
+{
+    const raw = getProp(k);
+    if(raw==null){
+        return [];
+    }
+    let arr;
+    try{
+        arr = JSON.parse(raw);
+    }catch(err){
+        return [];//壊れてたら0から
+    }
+    if(!Array.isArray(arr)){
+        return [];
+    }
+    const now = Date.now();
+    const out = [];
+    for(let i=0;i<arr.length;i++){
+        if(now-arr[i]<HOUR_MS){
+            out.push(arr[i]);
+        }
+    }
+    return out;
+}
+
+//appendPost から ロックの中で呼ばれる
+function note_post_time(k)
+{
+    const arr = read_times(k);
+    arr.push(Date.now());
+    while(arr.length>300){
+        arr.shift();//!! 長すぎると入らない
+    }
+    PropertiesService.getScriptProperties().setProperty(k, JSON.stringify(arr));
+}
+
 //AIの投稿 1分ごとのトリガーから
 //5分きっかりだと時刻でバレる→毎分くじ引き
 function aiTick()
 {
-    if(Math.random()>=AI_RATE[jstHour(Date.now())]){
+    const humans = read_times("human_times").length;
+    if(humans==0){
+        return;//人がいないときは書かない
+    }
+    const cap = num_prop("AI_CAP_PER_HOUR", DEFAULT_AI_CAP_PER_HOUR);
+    if(read_times("ai_times").length>=cap){
+        return;
+    }
+    const want = Math.min(humans*num_prop("AI_RATIO", DEFAULT_AI_RATIO), cap);//1時間あたり
+    const p = want/60*AI_MOOD[jstHour(Date.now())];
+    //console.log("humans="+humans+" p="+p);
+    if(Math.random()>=p){
         return;
     }
     const ai = AI_ACCOUNTS[Math.floor(Math.random()*AI_ACCOUNTS.length)];
