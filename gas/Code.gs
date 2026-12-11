@@ -360,8 +360,9 @@ function nextNo(thread)
 {
     const props = PropertiesService.getScriptProperties();
     const pk = "no_"+thread;
-    let n = Number(props.getProperty(pk));
-    if(!(n>=0)){
+    const saved = props.getProperty(pk);
+    let n = Number(saved);
+    if(saved==null || !(n>=0)){//!! Number(null)は0
         //初回だけ数える
         n = 0;
         const sheet = getSheet("posts");
