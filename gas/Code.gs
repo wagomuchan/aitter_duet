@@ -11,6 +11,7 @@ const AI_ACCOUNTS = [
 ];
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const SHEET_ID = "1nmC2ukawcq7ZQEtqO3lvZC1wSS91gWyHlqGXSrM3kfc";//aitter データ
 const TIMELINE_SIZE = 50;
 
 
@@ -148,9 +149,19 @@ function asText(s)
     return "'"+String(s);
 }
 
+function getBook()
+{
+    //シートに貼った時と 単体のスクリプトの時 両方
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    if(ss!=null){
+        return ss;
+    }
+    return SpreadsheetApp.openById(SHEET_ID);
+}
+
 function getSheet(name)
 {
-    return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+    return getBook().getSheetByName(name);
 }
 
 function findUserName(sub)
@@ -606,7 +617,7 @@ function askGemini(prompt)
 //最初に1回だけ実行
 function setup()
 {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getBook();
     const heads = {
         users:["sub", "name", "created_at"],
         posts:["id", "author_key", "author_name", "is_ai", "text", "created_at"],
