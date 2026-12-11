@@ -260,7 +260,7 @@ function clean_name(name)
     if(typeof name!="string"){
         return "";
     }
-    let t = name.replace(/[\u0000-\u001F\u007F\u200B-\u200F\u2028-\u202E\u2066-\u2069\uFEFF]/g, "");
+    let t = name.replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "");
     t = t.replace(/\s+/g, " ").trim();
     return t;
 }
