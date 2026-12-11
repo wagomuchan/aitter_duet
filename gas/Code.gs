@@ -338,13 +338,17 @@ function getTimeline(me, thread)
     }
     //名前は出さない 自分のかどうかだけ
     const myLikes = readMyLikes(me);
+    const vb = readVoteBox(me);
     const out = [];
     for(let i=0;i<posts.length;i++){
         const p = posts[i];
         out.push({id:p.id, no:p.no, name:ANON_NAME, text:p.text, at:p.at, mine:p.k==me.key,
-            likes:p.lk||0, liked:myLikes[p.id]==true});
+            likes:p.lk||0, liked:myLikes[p.id]==true, voted:vb.voted[p.id]==true});
     }
-    return {ok:true, thread_id:thread, posts:out, now:Date.now()};
+    //当たり外れは本人の点でだけわかる
+    const mine = findMine(getRankData().this_week, me.name);
+    return {ok:true, thread_id:thread, posts:out, now:Date.now(),
+        votes_left:vb.left, my_score:mine==null ? 0 : mine.score};
 }
 
 function cleanText(text)
@@ -422,6 +426,7 @@ function addHumanPost(me, thread, text)
         lock.releaseLock();
     }
     cache.put("cool_"+me.key, "1", 20);//連投防止
+    cache.remove("vb_"+me.key);//押せる回数ふえる
     return {ok:true};
 }
 
@@ -452,6 +457,55 @@ function hasVoted(postId, voterKey)
 function writeVote(voter, postId)
 {
     getSheet("votes").appendRow([asText(postId+"|"+voter.key), asText(postId), asText(voter.key), asText(voter.name), new Date()]);
+    //すぐ点に入れる
+    const cache = CacheService.getScriptCache();
+    cache.remove("rank_"+jstWeekStart(Date.now()));
+    cache.remove("vb_"+voter.key);
+}
+
+//1回書き込むと1回押せる 使わない分は貯まる
+//前からの分も全部数える
+function countCells(sheetName, col, key)
+{
+    const sheet = getSheet(sheetName);
+    if(sheet.getLastRow()<2){
+        return [];
+    }
+    return sheet.getRange(col+":"+col).createTextFinder(key).matchEntireCell(true).findAll();
+}
+
+function calcVoteBox(me)
+{
+    const posted = countCells("posts", "B", me.key).length;
+    const vcells = countCells("votes", "C", me.key);
+    const voted = {};
+    if(vcells.length>0){
+        const sheet = getSheet("votes");
+        for(let i=0;i<vcells.length;i++){
+            voted[String(sheet.getRange(vcells[i].getRow(), 2).getValue())] = true;
+        }
+    }
+    let left = posted-vcells.length;
+    if(left<0){
+        left=0;//前に押しすぎた人
+    }
+    return {left:left, voted:voted};
+}
+
+function readVoteBox(me)
+{
+    const cache = CacheService.getScriptCache();
+    const hit = cache.get("vb_"+me.key);
+    if(hit!=null){
+        return JSON.parse(hit);
+    }
+    const vb = calcVoteBox(me);
+    try{
+        cache.put("vb_"+me.key, JSON.stringify(vb), 300);
+    }catch(err){
+        //大きすぎ
+    }
+    return vb;
 }
 
 function addVote(me, postId)
@@ -459,6 +513,7 @@ function addVote(me, postId)
     if(typeof postId!="string" || /^p[0-9a-f]{16}$/.test(postId)==false){
         return {ok:false, error:"bad_post"};
     }
+    let left = 0;
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
     try{
@@ -472,11 +527,16 @@ function addVote(me, postId)
         if(hasVoted(postId, me.key)){
             return {ok:false, error:"already"};
         }
-        writeVote(me, postId);
+        const vb = calcVoteBox(me);//ここはキャッシュ使わない
+        if(vb.left<=0){
+            return {ok:false, error:"no_votes"};
+        }
+        writeVote(me, postId);//取り消しはなし
+        left = vb.left-1;
     }finally{
         lock.releaseLock();
     }
-    return {ok:true};
+    return {ok:true, votes_left:left};
 }//finished
 
 
@@ -555,6 +615,7 @@ function toggleLike(me, postId)
 //ランキング
 //正解+1 はずれ-1 はずれの時は書いた人+1
 //当日の投票は入れない→毎日0時更新（1票ずつ答え合わせできないように）
+//↑匿名にしたので押したらすぐ入れる 結果は書き込みには出さない
 function jstDayStart(ms)
 {
     const JST = 9*3600*1000;
@@ -628,30 +689,33 @@ function calcScores(from, to)
     return list;
 }
 
-function getRanking(me)
+function getRankData()
 {
     const now = Date.now();
-    const today = jstDayStart(now);
+    const week = jstWeekStart(now);
     const cache = CacheService.getScriptCache();
-    const ck = "rank_"+today;
-    let data;
+    const ck = "rank_"+week;//投票で消す
     const hit = cache.get(ck);
     if(hit!=null){
-        data = JSON.parse(hit);
-    }else{
-        const week = jstWeekStart(now);
-        data = {
-            this_week:calcScores(week, today),
-            last_week:calcScores(week-7*86400000, week),
-            week_start:week,
-            updated:today
-        };
-        try{
-            cache.put(ck, JSON.stringify(data), 3600);
-        }catch(err){
-            //100KB超えたら諦め
-        }
+        return JSON.parse(hit);
     }
+    const data = {
+        this_week:calcScores(week, Number.MAX_SAFE_INTEGER),
+        last_week:calcScores(week-7*86400000, week),
+        week_start:week,
+        updated:now
+    };
+    try{
+        cache.put(ck, JSON.stringify(data), 600);
+    }catch(err){
+        //100KB超えたら諦め
+    }
+    return data;
+}
+
+function getRanking(me)
+{
+    const data = getRankData();
     return {ok:true, this_week:data.this_week.slice(0, 30), last_week:data.last_week.slice(0, 30),
         my_this_week:findMine(data.this_week, me.name), my_last_week:findMine(data.last_week, me.name),
         week_start:data.week_start, updated:data.updated};

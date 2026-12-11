@@ -7,6 +7,7 @@ let rankData = null;
 let rankWeek = "this";
 let pollTimer = null;
 let threadId = "main";//スレ型にしたらここが変わる
+let votesLeft = 0;
 
 const ERR_MSG = {
     login:"ログインし直してください",
@@ -20,6 +21,7 @@ const ERR_MSG = {
     bad_post:"その投稿が見つかりません",
     bad_thread:"そのスレが見つかりません",
     not_human:"「人間が書きました」にチェックしてください",
+    no_votes:"1回書き込むと1回押せます",
     server:"サーバーでエラーが起きました",
     network:"つながりませんでした"
 };
@@ -188,26 +190,13 @@ function enterMain()
     }
 }
 
-function votedKey()
+/*function votedKey()
 {
     return "aitter_voted_"+myName;
 }
-
-function loadVoted()
-{
-    try{
-        return JSON.parse(localStorage.getItem(votedKey())) || {};
-    }catch(e){
-        return {};
-    }
-}
-
-function saveVoted(id)
-{
-    const v = loadVoted();
-    v[id] = 1;
-    localStorage.setItem(votedKey(), JSON.stringify(v));
-}
+...
+*/
+//↑押したかはサーバーから来るのでやめた
 
 function agoText(ms, now)
 {
@@ -231,6 +220,8 @@ async function loadTimeline()
     if(r.ok==false){
         return;
     }
+    votesLeft = r.votes_left||0;
+    $("my_status").textContent = "「AIだと思う」あと"+votesLeft+"回 ・ 今週 "+(r.my_score||0)+"点";
     drawTimeline(r.posts, r.now);
 }
 
@@ -245,13 +236,12 @@ function drawTimeline(posts, now)
         box.appendChild(p);
         return;
     }
-    const voted = loadVoted();
     for(let i=0;i<posts.length;i++){
-        box.appendChild(makePostEl(posts[i], now, voted));
+        box.appendChild(makePostEl(posts[i], now));
     }
 }
 
-function makePostEl(p, now, voted)
+function makePostEl(p, now)
 {
     const el = document.createElement("div");
     el.className = "post";
@@ -299,12 +289,15 @@ function makePostEl(p, now, voted)
     if(p.mine==false){
         const btn = document.createElement("button");
         btn.className = "vote";
-        if(voted[p.id]){
+        if(p.voted){
             btn.textContent = "AIだと思う 済";
             btn.classList.add("done");
             btn.disabled = true;
         }else{
-            btn.textContent = "AIだと思う";
+            btn.textContent = "AIだと思う（あと"+votesLeft+"）";
+            if(votesLeft<=0){
+                btn.disabled = true;//書き込むと押せる
+            }
             btn.addEventListener("click", function(){
                 doVote(p.id, btn);
             });
@@ -344,9 +337,9 @@ async function doVote(id, btn)
     btn.disabled = true;
     const r = await callApi("vote", {post_id:id});
     if(r.ok || r.error=="already"){
-        saveVoted(id);
         btn.textContent = "AIだと思う 済";
         btn.classList.add("done");
+        loadTimeline();//点と残り回数
     }else{
         btn.disabled = false;
         alert(errText(r.error));
