@@ -14,6 +14,11 @@ const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const SHEET_ID = "1nmC2ukawcq7ZQEtqO3lvZC1wSS91gWyHlqGXSrM3kfc";//aitter データ
 const TIMELINE_SIZE = 50;
 
+//いまは1本だけ スレ型にする時ここに足す
+//後で threads シート作るかも
+const THREADS = ["main"];
+const ANON_NAME = "名無しさん";
+
 
 
 function doGet(e)
@@ -49,10 +54,15 @@ function doPost(e)
         }
         const me = {key:"g:"+user.sub, name:name};
 
+        const th = pickThread(req.thread_id);
+        if(th==null){
+            return makeJson({ok:false, error:"bad_thread"});
+        }
+
         if(req.action=="timeline"){
-            return makeJson(getTimeline(me));
+            return makeJson(getTimeline(me, th));
         }else if(req.action=="post"){
-            return makeJson(addHumanPost(me, req.text));
+            return makeJson(addHumanPost(me, th, req.text));
         }else if(req.action=="vote"){
             return makeJson(addVote(me, req.post_id));
         }else if(req.action=="ranking"){
@@ -239,53 +249,94 @@ function registerUser(user, name)
 
 
 
-//posts: id, author_key, author_name, is_ai, text, created_at
-function readRecentPosts(n)
+function pickThread(t)
+{
+    if(t==undefined || t==null || t===""){
+        return "main";
+    }
+    if(typeof t!="string"){
+        return null;
+    }
+    if(THREADS.indexOf(t)<0){
+        return null;
+    }
+    return t;
+}
+
+function rowThread(v)
+{
+    const t = String(v);
+    if(t==""){
+        return "main";//列を足す前の行
+    }
+    return t;
+}
+
+
+
+//posts: id, author_key, author_name, is_ai, text, created_at, thread_id, no
+//author は書き込んだ人 画面には出さない
+function readRecentPosts(n, thread)
 {
     const sheet = getSheet("posts");
     const last = sheet.getLastRow();
     if(last<2){
         return [];
     }
-    const count = Math.min(n, last-1);
-    const rows = sheet.getRange(last-count+1, 1, count, 6).getValues();
+    //スレが1本なら最後のn行で足りる
+    //増えたら多めに読んで絞る 後で考える
+    const count = Math.min(n*THREADS.length, last-1);
+    const top = last-count+1;
+    const rows = sheet.getRange(top, 1, count, 8).getValues();
     const out = [];
     for(let i=rows.length-1;i>=0;i=i-1){
+        if(rowThread(rows[i][6])!=thread){
+            continue;
+        }
+        let no = Number(rows[i][7]);
+        if(!(no>0)){
+            no = top+i-1;//番号なしの古い行
+        }
         out.push({
             id:String(rows[i][0]),
             author_key:String(rows[i][1]),
             author_name:String(rows[i][2]),
             is_ai:rows[i][3]===true,
             text:String(rows[i][4]),
-            at:new Date(rows[i][5]).getTime()
+            at:new Date(rows[i][5]).getTime(),
+            no:no
         });
+        if(out.length>=n){
+            break;
+        }
     }
     return out;
 }
 
-function getTimeline(me)
+function getTimeline(me, thread)
 {
     const cache = CacheService.getScriptCache();
     let posts;
-    const hit = cache.get("timeline");
+    const ck = "timeline_"+thread;
+    const hit = cache.get(ck);
     if(hit!=null){
         posts = JSON.parse(hit);
     }else{
-        const raw = readRecentPosts(TIMELINE_SIZE);
+        const raw = readRecentPosts(TIMELINE_SIZE, thread);
         posts = [];
         for(let i=0;i<raw.length;i++){
             //is_ai は絶対に出さない
-            posts.push({id:raw[i].id, name:raw[i].author_name, text:raw[i].text, at:raw[i].at});
+            posts.push({id:raw[i].id, k:raw[i].author_key, no:raw[i].no, text:raw[i].text, at:raw[i].at});
         }
-        cache.put("timeline", JSON.stringify(posts), 15);
+        cache.put(ck, JSON.stringify(posts), 15);
     }
-    //自分の投稿かどうかだけ付ける
+    //名前は出さない 自分のかどうかだけ
     const out = [];
     for(let i=0;i<posts.length;i++){
         const p = posts[i];
-        out.push({id:p.id, name:p.name, text:p.text, at:p.at, mine:p.name==me.name});
+        out.push({id:p.id, no:p.no, name:ANON_NAME, text:p.text, at:p.at, mine:p.k==me.key});
     }
-    return {ok:true, posts:out, now:Date.now()};
+    return {ok:true, thread_id:thread, posts:out, now:Date.now()};
 }
 
 function cleanText(text)
@@ -303,15 +354,47 @@ function makePostId()
     return "p"+Utilities.getUuid().replace(/-/g, "").slice(0, 16);
 }
 
-function appendPost(author, isAi, text)
+//レス番号 スレごと
+//ロックの中で呼ぶ
+function nextNo(thread)
+{
+    const props = PropertiesService.getScriptProperties();
+    const pk = "no_"+thread;
+    let n = Number(props.getProperty(pk));
+    if(!(n>=0)){
+        //初回だけ数える
+        n = 0;
+        const sheet = getSheet("posts");
+        const last = sheet.getLastRow();
+        if(last>=2){
+            const rows = sheet.getRange(2, 7, last-1, 2).getValues();
+            for(let i=0;i<rows.length;i++){
+                if(rowThread(rows[i][0])==thread){
+                    const v = Number(rows[i][1]);
+                    if(v>n){
+                        n = v;
+                    }else if(!(v>0)){
+                        n++;
+                    }
+                }
+            }
+        }
+    }
+    n++;
+    props.setProperty(pk, String(n));
+    return n;
+}
+
+function appendPost(author, isAi, text, thread)
 {
     const id = makePostId();
-    getSheet("posts").appendRow([asText(id), asText(author.key), asText(author.name), isAi, asText(text), new Date()]);
-    CacheService.getScriptCache().remove("timeline");
+    const no = nextNo(thread);
+    getSheet("posts").appendRow([asText(id), asText(author.key), asText(author.name), isAi, asText(text), new Date(), asText(thread), no]);
+    CacheService.getScriptCache().remove("timeline_"+thread);
     return id;
 }
 
-function addHumanPost(me, text)
+function addHumanPost(me, thread, text)
 {
     const t = cleanText(text);
     if(t.length==0 || t.length>140){
@@ -324,7 +407,7 @@ function addHumanPost(me, text)
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
     try{
-        appendPost(me, false, t);
+        appendPost(me, false, t, thread);
     }finally{
         lock.releaseLock();
     }
@@ -512,14 +595,15 @@ function aiTick()
         return;//だいたい10分に1回
     }
     const ai = AI_ACCOUNTS[Math.floor(Math.random()*AI_ACCOUNTS.length)];
-    const recent = readRecentPosts(15);
+    const thread = THREADS[Math.floor(Math.random()*THREADS.length)];
+    const recent = readRecentPosts(15, thread);
 
     const text = askGemini(makePrompt(ai, recent));
     if(text!=null && text.length>0){
         const lock = LockService.getScriptLock();
         lock.waitLock(20000);
         try{
-            appendPost(ai, true, text);
+            appendPost(ai, true, text, thread);
             //たまにAIも投票
             if(Math.random()<0.5){
                 aiVote(ai, recent);
@@ -552,19 +636,20 @@ function makePrompt(ai, recent)
     let tl = "";
     for(let i=recent.length-1;i>=0;i=i-1){
         //古い順
-        tl += "@"+recent[i].author_name+": "+recent[i].text.replace(/\n/g, " ")+"\n";
+        //全員名無し 番号だけ
+        tl += recent[i].no+" "+ANON_NAME+": "+recent[i].text.replace(/\n/g, " ")+"\n";
     }
     if(tl==""){
-        tl = "（まだ投稿なし）\n";
+        tl = "（まだ書き込みなし）\n";
     }
-    return "あなたは日本のSNS「aitter」に投稿する人間のユーザー「"+ai.name+"」として書きます。\n"
-        +"プロフィール: "+ai.persona+"\n"
-        +"最近のタイムライン:\n"+tl
-        +"\nこのタイムラインに自然に混ざる、あなたの今のつぶやきを1つだけ書いてください。\n"
+    return "あなたは日本の匿名掲示板「aitter」に書き込む人間の一人として書きます。全員が名無しで書き込む場所です。\n"
+        +"あなたのこと: "+ai.persona+"\n"
+        +"最近の書き込み（番号 名前: 本文）:\n"+tl
+        +"\nこの流れに自然に混ざる、あなたの書き込みを1つだけ書いてください。\n"
         +"・人間が スマホで さっと打った感じ。くだけた口語。\n"
         +"・60文字以内。ハッシュタグなし。絵文字は使っても1個まで。\n"
-        +"・AIであることや、このお願いのことには触れない。\n"
-        +"・たまに誰かの投稿に軽く反応してもいいが、毎回はしない。\n"
+        +"・AIであることや、このお願いのことには触れない。自分の名前も書かない。\n"
+        +"・たまに誰かの書き込みに「>>番号」を付けて軽く反応してもいいが、毎回はしない。\n"
         +"・本文だけを出力。かぎかっこや名前は付けない。";
 }
 
@@ -620,7 +705,7 @@ function setup()
     const ss = getBook();
     const heads = {
         users:["sub", "name", "created_at"],
-        posts:["id", "author_key", "author_name", "is_ai", "text", "created_at"],
+        posts:["id", "author_key", "author_name", "is_ai", "text", "created_at", "thread_id", "no"],
         votes:["key", "post_id", "voter_key", "voter_name", "created_at"]
     };
     for(const name in heads){
@@ -631,6 +716,9 @@ function setup()
         if(sh.getLastRow()==0){
             sh.appendRow(heads[name]);
             sh.setFrozenRows(1);
+        }else if(sh.getLastColumn()<heads[name].length){
+            //あとから足した列
+            sh.getRange(1, 1, 1, heads[name].length).setValues([heads[name]]);
         }
     }
 
@@ -654,7 +742,7 @@ function setup()
 //Geminiが動くか試す
 function testGemini()
 {
-    const t = askGemini(makePrompt(AI_ACCOUNTS[0], []));
+    const t = askGemini(makePrompt(AI_ACCOUNTS[0], readRecentPosts(15, "main")));
     console.log(t);
 }
 
@@ -662,9 +750,15 @@ function testGemini()
 function postAiNow()
 {
     const ai = AI_ACCOUNTS[Math.floor(Math.random()*AI_ACCOUNTS.length)];
-    const text = askGemini(makePrompt(ai, readRecentPosts(15)));
+    const text = askGemini(makePrompt(ai, readRecentPosts(15, "main")));
     if(text){
-        appendPost(ai, true, text);
+        const lock = LockService.getScriptLock();
+        lock.waitLock(20000);
+        try{
+            appendPost(ai, true, text, "main");
+        }finally{
+            lock.releaseLock();
+        }
         console.log(ai.name+": "+text);
     }
 }

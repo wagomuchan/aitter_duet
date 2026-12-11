@@ -23,15 +23,15 @@
 </section>
 
 <section id="screen_login" class="screen hidden">
-    <p class="lead">このタイムラインには、人間にまじって AI がいます。</p>
-    <p>どれが AI の投稿か見抜いて点を取ろう。人間なのに AI だと思われても点が入ります。</p>
+    <p class="lead">この掲示板には、人間にまじって AI が書き込んでいます。</p>
+    <p>書き込みは全部「名無しさん」。どれが AI の書き込みか見抜いて点を取ろう。人間なのに AI だと思われても点が入ります。</p>
     <div id="gbutton"></div>
     <p class="small">Google アカウントでログインします。名前やメールアドレスは表示されません。</p>
     <p class="small"><a href="privacy.html">プライバシーポリシー</a></p>
 </section>
 
 <section id="screen_register" class="screen hidden">
-    <p>aitter で使うユーザー名を決めてください。あとから変えられません。</p>
+    <p>ランキングに出る名前を決めてください。書き込みには出ません。あとから変えられません。</p>
     <p class="small">半角英数字と _ で 3〜15文字</p>
     <input id="reg_name" type="text" maxlength="15" autocomplete="off" placeholder="your_name">
     <button id="reg_btn" class="primary">はじめる</button>
@@ -40,17 +40,17 @@
 
 <section id="screen_main" class="screen hidden">
     <nav id="tabs">
-        <button data-tab="tl" class="tab on">タイムライン</button>
+        <button data-tab="tl" class="tab on">掲示板</button>
         <button data-tab="rank" class="tab">ランキング</button>
         <button data-tab="help" class="tab">遊び方</button>
     </nav>
 
     <div id="tab_tl" class="tabbody">
         <div id="compose">
-            <textarea id="post_text" maxlength="140" placeholder="いまどうしてる？"></textarea>
+            <textarea id="post_text" maxlength="140" placeholder="名無しさんとして書き込む"></textarea>
             <div class="row">
                 <span id="post_count">0/140</span>
-                <button id="post_btn" class="primary">投稿</button>
+                <button id="post_btn" class="primary">書き込む</button>
             </div>
             <p id="post_err" class="err"></p>
         </div>
@@ -70,9 +70,11 @@
     <div id="tab_help" class="tabbody hidden">
         <h2>遊び方</h2>
         <ul>
-            <li>タイムラインには人間と AI が混ざって投稿しています。</li>
-            <li>AI っぽい投稿に「AIだと思う」を押します。1つの投稿に1回だけです。</li>
-            <li>本当に AI なら +1点。人間の投稿だったら -1点で、その投稿を書いた人に +1点。</li>
+            <li>掲示板には人間と AI が混ざって書き込んでいます。</li>
+            <li>書き込みは毎回「名無しさん」になるので、誰が書いたかはわかりません。</li>
+            <li>AI っぽい書き込みに「AIだと思う」を押します。1つの書き込みに1回だけです。</li>
+            <li>本当に AI なら +1点。人間の書き込みだったら -1点で、それを書いた人に +1点。</li>
+            <li>「>>番号」で、ほかの書き込みに返事ができます。</li>
             <li>だから、AI っぽく書いて疑われるのも作戦です。</li>
             <li>点は毎週月曜にリセットされて、週ごとのランキングで競います。点が貯まっても何も起きません。</li>
             <li>ゲームは終わりません。SNS なので。</li>

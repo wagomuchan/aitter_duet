@@ -6,6 +6,7 @@ let myName = null;
 let rankData = null;
 let rankWeek = "this";
 let pollTimer = null;
+let threadId = "main";//スレ型にしたらここが変わる
 
 const ERR_MSG = {
     login:"ログインし直してください",
@@ -17,6 +18,7 @@ const ERR_MSG = {
     too_fast:"ちょっと待ってからもう一度",
     own_post:"自分の投稿には押せません",
     bad_post:"その投稿が見つかりません",
+    bad_thread:"そのスレが見つかりません",
     server:"サーバーでエラーが起きました",
     network:"つながりませんでした"
 };
@@ -173,7 +175,7 @@ async function doRegister()
 
 function enterMain()
 {
-    $("me_name").textContent = "@"+myName;
+    $("me_name").textContent = "ランキング名 @"+myName;
     showScreen("main");
     loadTimeline();
     if(pollTimer==null){
@@ -224,7 +226,7 @@ function agoText(ms, now)
 
 async function loadTimeline()
 {
-    const r = await callApi("timeline");
+    const r = await callApi("timeline", {thread_id:threadId});
     if(r.ok==false){
         return;
     }
@@ -258,12 +260,19 @@ function makePostEl(p, now, voted)
 
     const head = document.createElement("div");
     head.className = "head";
+    const no = document.createElement("span");
+    no.className = "no";
+    no.textContent = p.no;
     const nm = document.createElement("span");
     nm.className = "name";
-    nm.textContent = "@"+p.name;
+    nm.textContent = p.name;
+    if(p.mine){
+        nm.textContent = p.name+"（自分）";
+    }
     const tm = document.createElement("span");
     tm.className = "time";
     tm.textContent = agoText(p.at, now);
+    head.appendChild(no);
     head.appendChild(nm);
     head.appendChild(tm);
 
@@ -315,7 +324,7 @@ async function doPost()
         return;
     }
     $("post_btn").disabled = true;
-    const r = await callApi("post", {text:text});
+    const r = await callApi("post", {text:text, thread_id:threadId});
     $("post_btn").disabled = false;
     if(r.ok){
         $("post_text").value = "";

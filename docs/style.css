@@ -128,8 +128,13 @@ input[type=text], textarea{
     gap: 8px;
     align-items: baseline;
 }
+.post .no{
+    color: #333;
+}
+/* 名無しは緑 掲示板っぽく */
 .post .name{
     font-weight: bold;
+    color: #228b22;
 }
 .post .time{
     color: #777;
