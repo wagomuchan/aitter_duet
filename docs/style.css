@@ -304,3 +304,14 @@ button.busy{
 #name_box button{
     white-space: nowrap;
 }
+
+/*プレゼントのほのめかし 豆苗とおそろい*/
+.present_note{
+    margin: 10px 0;
+    padding: 6px 10px;
+    border-left: 3px solid #e3b7c8;
+    background: #fdf6f8;
+    color: #666;
+    font-size: 0.8rem;
+    line-height: 1.6;
+}
