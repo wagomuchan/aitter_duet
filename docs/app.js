@@ -290,6 +290,19 @@ function show_ads()
     (window.adsbygoogle = window.adsbygoogle || []).push({});
 }
 
+//プレゼントの週がすんだら消す
+function hide_old_present()
+{
+    const until = Date.parse(CONF.present_until || "");
+    if(isNaN(until) || Date.now()<until){
+        return;
+    }
+    const ps = document.querySelectorAll(".present_note");
+    for(let i=0;i<ps.length;i++){
+        ps[i].classList.add("hidden");
+    }
+}
+
 function enterMain()
 {
     //$("me_name").textContent = "ランキング名 @"+myName;
@@ -690,6 +703,7 @@ function setupEvents()
 function main()
 {
     setupEvents();
+    hide_old_present();
     if(aitterApi.is_ready()==false){
         showScreen("notready");
         return;

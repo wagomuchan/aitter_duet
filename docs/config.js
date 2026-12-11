@@ -12,6 +12,10 @@ window.AITTER_CONFIG = {
     api_url: "https://script.google.com/macros/s/AKfycbwBxVYSJMcKX6VnVeqIgZ_FYMTXXKgUjLgP1x9psWMoODNZRM9ClgZPpa9sCnEugTixcg/exec",
     client_id: "375016996677-sm642lm1llu9c45mfgis9e9gr86m5rcu.apps.googleusercontent.com",
 
+    //プレゼントの週が終わったら一言を消す 日本時間
+    //次やるときは index.html の文と一緒に変える
+    present_until: "2026-12-21T00:00:00+09:00",
+
     //広告 第2段階まで off
     ads: {
         on: false,

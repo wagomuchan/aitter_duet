@@ -1152,12 +1152,61 @@ function draw_q(model)
 }
 
 //AIの投稿 1分ごとのトリガーから
+//先週の結果をシートに残す プレゼント用
+//月曜になったら1回だけ aiTick から
+//名前はその時の名前 あとで変えられても残る
+function save_last_week()
+{
+    const week = jstWeekStart(Date.now());
+    const from = week-7*86400000;
+    if(getProp("saved_week")==String(from)){
+        return;
+    }
+    const lock = LockService.getScriptLock();
+    if(lock.tryLock(1000)==false){
+        return;//次の分でいい
+    }
+    try{
+        if(getProp("saved_week")==String(from)){
+            return;
+        }
+        const list = calcScores(from, week);
+        const names = load_names();
+        let sh = getBook().getSheetByName("weekly_results");
+        if(sh==null){
+            sh = getBook().insertSheet("weekly_results");
+            sh.appendRow(["week", "rank", "name", "score", "key", "saved_at"]);
+            sh.setFrozenRows(1);
+        }
+        const label = Utilities.formatDate(new Date(from), "Asia/Tokyo", "yyyy/MM/dd")+"〜";
+        const rows = [];
+        for(let i=0;i<list.length;i++){
+            let nm = names[list[i].key];
+            if(nm==undefined){
+                nm = list[i].old || ANON_NAME;
+            }
+            rows.push([asText(label), list[i].rank, asText(nm), list[i].score, asText(list[i].key), new Date()]);
+        }
+        if(rows.length>0){
+            sh.getRange(sh.getLastRow()+1, 1, rows.length, 6).setValues(rows);
+        }
+        PropertiesService.getScriptProperties().setProperty("saved_week", String(from));
+    }finally{
+        lock.releaseLock();
+    }
+}//finished
+
 //5分きっかりだと時刻でバレる→毎分くじ引き
 //↑人の書き込みのあとに来るのも時刻でバレる
 //人と同じように 来訪→何件か連投→しばらく来ない にする
 //状態は ai_plan プロパティ
 function aiTick()
 {
+    try{
+        save_last_week();
+    }catch(err){
+        console.log("save_last_week "+err);//AIは止めない
+    }
     const now = Date.now();
     const ht = read_times("human_times");
     const at = read_times("ai_times");
