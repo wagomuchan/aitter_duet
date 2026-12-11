@@ -480,6 +480,10 @@ function countCells(sheetName, col, key)
     return sheet.getRange(col+":"+col).createTextFinder(key).matchEntireCell(true).findAll();
 }
 
+//このルールを始めた時刻 これより前の書き込みと押した分は数えない
+//前は何回でも押せたので 古い分で引かれて0のままになってた
+const VOTE_RULE_START = Date.parse("2026-12-11T04:28:00Z");//日本時間 13:28
+
 function calcVoteBox(me)
 {
     //const posted = countCells("posts", "B", me.key).length;
@@ -488,25 +492,33 @@ function calcVoteBox(me)
     const ps = getSheet("posts");
     const last = ps.getLastRow();
     if(last>=2){
-        const keys = ps.getRange(2, 2, last-1, 1).getValues();
-        const hid = ps.getRange(2, 11, last-1, 1).getValues();
-        for(let i=0;i<keys.length;i++){
-            if(String(keys[i][0])==me.key && hid[i][0]!==true){
+        const rows = ps.getRange(2, 2, last-1, 10).getValues();//B〜K
+        for(let i=0;i<rows.length;i++){
+            if(String(rows[i][0])!=me.key || rows[i][9]===true){
+                continue;
+            }
+            if(new Date(rows[i][4]).getTime()>=VOTE_RULE_START){
                 posted++;
             }
         }
     }
     const vcells = countCells("votes", "C", me.key);
     const voted = {};
+    let used = 0;
     if(vcells.length>0){
         const sheet = getSheet("votes");
         for(let i=0;i<vcells.length;i++){
-            voted[String(sheet.getRange(vcells[i].getRow(), 2).getValue())] = true;
+            const v = sheet.getRange(vcells[i].getRow(), 2, 1, 4).getValues()[0];//B〜E
+            voted[String(v[0])] = true;
+            if(new Date(v[3]).getTime()>=VOTE_RULE_START){
+                used++;
+            }
         }
     }
-    let left = posted-vcells.length;
+    //let left = posted-vcells.length;
+    let left = posted-used;
     if(left<0){
-        left=0;//前に押しすぎた人
+        left=0;//!! 念のため
     }
     return {left:left, voted:voted};
 }
