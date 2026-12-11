@@ -141,6 +141,13 @@ function sha256Hex(s)
 
 
 
+//先頭に ' を付けて文字のまま入れる
+//=で始まる投稿が式になったり 数字だけのIDが数値になったりするので
+function asText(s)
+{
+    return "'"+String(s);
+}
+
 function getSheet(name)
 {
     return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
@@ -154,7 +161,7 @@ function findUserName(sub)
         return hit;
     }
     const sheet = getSheet("users");
-    const cell = sheet.getRange("A:A").createTextFinder(sub).matchEntireCell(true).findNext();
+    const cell = sheet.getRange("A:A").createTextFinder("g:"+sub).matchEntireCell(true).findNext();
     if(cell==null){
         return null;
     }
@@ -211,7 +218,7 @@ function registerUser(user, name)
                 }
             }
         }
-        sheet.appendRow([user.sub, name, new Date()]);
+        sheet.appendRow([asText("g:"+user.sub), asText(name), new Date()]);
         CacheService.getScriptCache().put("user_"+user.sub, name, 21600);
         return {ok:true, name:name};
     }finally{
@@ -282,13 +289,13 @@ function cleanText(text)
 
 function makePostId()
 {
-    return Utilities.getUuid().replace(/-/g, "").slice(0, 16);
+    return "p"+Utilities.getUuid().replace(/-/g, "").slice(0, 16);
 }
 
 function appendPost(author, isAi, text)
 {
     const id = makePostId();
-    getSheet("posts").appendRow([id, author.key, author.name, isAi, text, new Date()]);
+    getSheet("posts").appendRow([asText(id), asText(author.key), asText(author.name), isAi, asText(text), new Date()]);
     CacheService.getScriptCache().remove("timeline");
     return id;
 }
@@ -340,12 +347,12 @@ function hasVoted(postId, voterKey)
 
 function writeVote(voter, postId)
 {
-    getSheet("votes").appendRow([postId+"|"+voter.key, postId, voter.key, voter.name, new Date()]);
+    getSheet("votes").appendRow([asText(postId+"|"+voter.key), asText(postId), asText(voter.key), asText(voter.name), new Date()]);
 }
 
 function addVote(me, postId)
 {
-    if(typeof postId!="string" || /^[0-9a-f]{16}$/.test(postId)==false){
+    if(typeof postId!="string" || /^p[0-9a-f]{16}$/.test(postId)==false){
         return {ok:false, error:"bad_post"};
     }
     const lock = LockService.getScriptLock();
