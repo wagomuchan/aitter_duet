@@ -841,14 +841,17 @@ function findMine(list, name)
 
 //AIの量は人間の書き込みに合わせる
 //人が少ないのにAIだけ書くと 全部通報で勝てちゃう
-//1時間の人間の書き込み数×AI_RATIO 上限 AI_CAP_PER_HOUR
+//直近3時間の人間の書き込み数×AI_RATIO 上限 AI_CAP_PER_HOUR
 //スクリプト プロパティで変えられる
 const DEFAULT_AI_RATIO = 1;//人間1件にAI1件くらい
 const DEFAULT_AI_CAP_PER_HOUR = 20;//1日最大480回 Gemini無料枠に収める
 const HOUR_MS = 3600*1000;
+const WINDOW_MS = 3*HOUR_MS;//1時間だと人の1件にすぐ反応してバレる
+const MIN_MS = 60*1000;
 
 //時間帯のゆらぎ 平均1くらい
 //夜中は控えめ 昼と夜は多め
+//人のデータが少ないうちはこれ 増えたら人の時間帯に寄せる
 const AI_MOOD = [
     0.9, 0.7, 0.5, 0.4, 0.4, 0.4,
     0.6, 0.8, 1.0, 1.0, 1.0, 1.1,
@@ -860,6 +863,11 @@ const AI_MOOD = [
     ...
 ];*/
 //↑人がいなくても書いちゃう やめた
+
+//人のデータがないときの仮の値
+const DEFAULT_BURSTS = [1, 1, 1, 2, 2, 3, 4];//1回来て何件書くか
+const DEFAULT_INNER = [1, 1, 2, 2, 3, 4, 6, 9];//連投の間 分
+const SESSION_GAP_MIN = 20;//これより空いたら別の来訪
 
 function jstHour(ms)
 {
@@ -875,7 +883,7 @@ function num_prop(k, def)
     return v;
 }
 
-//直近1時間の書き込み時刻 プロパティに覚えとく
+//直近3時間の書き込み時刻 プロパティに覚えとく
 //シートを毎分読むと重いので
 function read_times(k)
 {
@@ -895,7 +903,7 @@ function read_times(k)
     const now = Date.now();
     const out = [];
     for(let i=0;i<arr.length;i++){
-        if(now-arr[i]<HOUR_MS){
+        if(now-arr[i]<WINDOW_MS){
             out.push(arr[i]);
         }
     }
@@ -913,33 +921,222 @@ function note_post_time(k)
     PropertiesService.getScriptProperties().setProperty(k, JSON.stringify(arr));
 }
 
+function pick(arr)
+{
+    return arr[Math.floor(Math.random()*arr.length)];
+}
+
+//人間の書き込み方を覚える 直近7日
+//prof:時間帯ごとの多さ bursts:1回の来訪で何件 inner:連投の間 starts:来訪の間（平均1にしたもの）
+//1時間キャッシュ
+function learn_humans()
+{
+    const cache = CacheService.getScriptCache();
+    const hit = cache.get("human_model");
+    if(hit!=null){
+        return JSON.parse(hit);
+    }
+    const sheet = getSheet("posts");
+    const last = sheet.getLastRow();
+    const since = Date.now()-7*24*HOUR_MS;
+    const posts = [];
+    if(last>=2){
+        const count = Math.min(3000, last-1);
+        const rows = sheet.getRange(last-count+1, 1, count, 11).getValues();
+        for(let i=0;i<rows.length;i++){
+            if(rows[i][3]===true || rows[i][10]===true){
+                continue;
+            }
+            const t = new Date(rows[i][5]).getTime();
+            if(t>=since){
+                posts.push({k:String(rows[i][1]), t:t});
+            }
+        }
+    }
+    posts.sort(function(a, b){ return a.t-b.t; });
+
+    //時間帯
+    const cnt = [];
+    let sumMood = 0;
+    for(let h=0;h<24;h++){
+        cnt.push(0);
+        sumMood += AI_MOOD[h];
+    }
+    for(let i=0;i<posts.length;i++){
+        cnt[jstHour(posts[i].t)]++;
+    }
+    const PRIOR = 48;//仮の値の重み 投稿48件ぶん
+    const prof = [];
+    let sum = 0;
+    for(let h=0;h<24;h++){
+        const v = cnt[h]+PRIOR*AI_MOOD[h]/sumMood;
+        prof.push(v);
+        sum += v;
+    }
+    for(let h=0;h<24;h++){
+        prof[h] = Math.max(prof[h]/sum*24, 0.1);//!! 0だと永遠に来ない
+    }
+
+    //人ごとに分けて来訪にまとめる
+    const lastOf = {};
+    const open = {};
+    const sessions = [];
+    const inner = [];
+    for(let i=0;i<posts.length;i++){
+        const p = posts[i];
+        if(lastOf[p.k]!==undefined && p.t-lastOf[p.k]<=SESSION_GAP_MIN*MIN_MS){
+            open[p.k].n++;
+            inner.push(Math.max(1, Math.round((p.t-lastOf[p.k])/MIN_MS)));
+        }else{
+            open[p.k] = {start:p.t, n:1};
+            sessions.push(open[p.k]);
+        }
+        lastOf[p.k] = p.t;
+    }
+    const bursts = [];
+    const gaps = [];
+    for(let i=0;i<sessions.length;i++){
+        bursts.push(sessions[i].n);
+        if(i>0){
+            const g = (sessions[i].start-sessions[i-1].start)/MIN_MS;
+            if(g>0 && g<12*60){
+                gaps.push(g);//半日以上は寝てる
+            }
+        }
+    }
+    let starts = [];
+    if(gaps.length>=8){
+        let m = 0;
+        for(let i=0;i<gaps.length;i++){
+            m += gaps[i];
+        }
+        m = m/gaps.length;
+        for(let i=0;i<gaps.length;i++){
+            starts.push(gaps[i]/m);
+        }
+    }
+    const model = {
+        prof:prof,
+        bursts:bursts.length>=8 ? bursts.slice(-200) : DEFAULT_BURSTS,
+        inner:inner.length>=8 ? inner.slice(-200) : DEFAULT_INNER,
+        starts:starts.slice(-200)//空なら指数分布
+    };
+    try{
+        cache.put("human_model", JSON.stringify(model), 3600);
+    }catch(err){
+        //大きすぎ
+    }
+    return model;
+}//finished
+
+function mean(arr)
+{
+    let s = 0;
+    for(let i=0;i<arr.length;i++){
+        s += arr[i];
+    }
+    return s/arr.length;
+}
+
+//次にAIが来る時刻
+//start から 人の来訪の間隔をまねて 時間帯の重みで進める
+function next_visit(model, start, q, humans, now)
+{
+    //直近3時間を時間帯の重みでならした 人の書き込みペース
+    let wh = 0;
+    for(let t=now-WINDOW_MS;t<now;t+=MIN_MS){
+        wh += model.prof[jstHour(t)]/60;
+    }
+    const ratio = num_prop("AI_RATIO", DEFAULT_AI_RATIO);
+    const cap = num_prop("AI_CAP_PER_HOUR", DEFAULT_AI_CAP_PER_HOUR);
+    let perHour = humans/wh*ratio/mean(model.bursts);//来訪/重み付き1時間
+    perHour = Math.min(perHour, cap/mean(model.bursts));
+    const need = q*60/perHour;//重み付きの分
+    let t = start;
+    let used = 0;
+    while(used<need && t-start<3*24*HOUR_MS){
+        t += MIN_MS;
+        used += model.prof[jstHour(t)];
+    }
+    return t;
+}
+
+function draw_q(model)
+{
+    if(model.starts.length>0){
+        return pick(model.starts);
+    }
+    return -Math.log(1-Math.random());//平均1
+}
+
 //AIの投稿 1分ごとのトリガーから
 //5分きっかりだと時刻でバレる→毎分くじ引き
+//↑人の書き込みのあとに来るのも時刻でバレる
+//人と同じように 来訪→何件か連投→しばらく来ない にする
+//状態は ai_plan プロパティ
 function aiTick()
 {
+    const now = Date.now();
     const ht = read_times("human_times");
     const at = read_times("ai_times");
-    const humans = ht.length;
-    if(humans==0){
-        return;//人がいないときは書かない
+    const props = PropertiesService.getScriptProperties();
+    if(ht.length==0){
+        props.deleteProperty("ai_plan");
+        return;//3時間人がいないときは書かない
+    }
+    const model = learn_humans();
+    let plan = null;
+    try{
+        plan = JSON.parse(getProp("ai_plan"));
+    }catch(err){
+        plan = null;
+    }
+
+    if(plan==null){
+        //一番新しい書き込みから数える 人でもAIでも
+        let latest = ht[ht.length-1];
+        if(at.length>0 && at[at.length-1]>latest){
+            latest = at[at.length-1];
+        }
+        plan = {mode:"wait", start:latest, q:draw_q(model), made:now};
+        plan.at = next_visit(model, plan.start, plan.q, ht.length, now);
+        for(let i=0;i<20 && plan.at<=now;i++){
+            plan.q = draw_q(model);//もう過ぎてたら引き直す
+            plan.at = next_visit(model, plan.start, plan.q, ht.length, now);
+        }
+        if(plan.at<=now){
+            plan.at = now+Math.floor(Math.random()*30)*MIN_MS;
+        }
+        props.setProperty("ai_plan", JSON.stringify(plan));
+        //console.log("new plan "+new Date(plan.at));
+        return;
+    }
+
+    //待ってる間に人の量が変わったら1時間ごとに見直す
+    if(plan.mode=="wait" && now-plan.made>HOUR_MS){
+        plan.at = Math.max(next_visit(model, plan.start, plan.q, ht.length, now), now+MIN_MS);
+        plan.made = now;
+        props.setProperty("ai_plan", JSON.stringify(plan));
+    }
+    if(now<plan.at){
+        return;
     }
     const cap = num_prop("AI_CAP_PER_HOUR", DEFAULT_AI_CAP_PER_HOUR);
-    if(at.length>=cap){
-        return;
+    let lastHour = 0;
+    for(let i=0;i<at.length;i++){
+        if(now-at[i]<HOUR_MS){
+            lastHour++;
+        }
     }
-    const want = Math.min(humans*num_prop("AI_RATIO", DEFAULT_AI_RATIO), cap);//1時間あたり
-    //const p = want/60*AI_MOOD[jstHour(Date.now())];
-    //↑人が少ないと1時間出ないこともある
-    let p = want/60*AI_MOOD[jstHour(Date.now())];
-    //人のあとAIがまだ→早めに 平均8分
-    if(ht[ht.length-1]>(at.length>0 ? at[at.length-1] : 0)){
-        p = Math.max(p, 1/8);
+    if(lastHour>=cap){
+        return;//上限 次の分にまた見る
     }
-    //console.log("humans="+humans+" p="+p);
-    if(Math.random()>=p){
-        return;
+
+    //来訪の始まり
+    if(plan.mode=="wait"){
+        plan = {mode:"visit", ai:Math.floor(Math.random()*AI_ACCOUNTS.length), left:pick(model.bursts), at:now};
     }
-    const ai = AI_ACCOUNTS[Math.floor(Math.random()*AI_ACCOUNTS.length)];
+    const ai = AI_ACCOUNTS[plan.ai] || AI_ACCOUNTS[0];
     const thread = THREADS[Math.floor(Math.random()*THREADS.length)];
     const recent = readRecentPosts(15, thread);
     const style = readHumanStyle(20);
@@ -961,6 +1158,17 @@ function aiTick()
             lock.releaseLock();
         }
     }
+    plan.left--;
+    if(plan.left>0){
+        plan.at = now+pick(model.inner)*MIN_MS;//連投
+    }else{
+        //帰る 次の来訪はここから数える
+        const q = draw_q(model);
+        plan = {mode:"wait", start:now, q:q, made:now};
+        plan.at = next_visit(model, now, q, ht.length, now);
+    }
+    props.setProperty("ai_plan", JSON.stringify(plan));
+    //console.log(JSON.stringify(plan));
 }
 
 function aiVote(ai, recent)
