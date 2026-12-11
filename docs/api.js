@@ -4,14 +4,16 @@
 const aitterApi = (function()
 {
     const CONF = window.AITTER_CONFIG || {};
-    let token = null;
+    //let token = null;
+    //↑Googleログインやめた ブラウザのIDを送る
+    let uid = null;
     let whenLogout = null;
 
     //Apps Script
     //text/plain にしないとプリフライトで死ぬ
     async function send_gas(action, data)
     {
-        const body = Object.assign({action:action, token:token}, data);
+        const body = Object.assign({action:action, uid:uid}, data);
         return await fetch(CONF.api_url, {
             method:"POST",
             headers:{"Content-Type":"text/plain;charset=utf-8"},
@@ -20,7 +22,7 @@ const aitterApi = (function()
     }
 
     //Cloudflare Workers 用 まだ試してない
-    //api_url/api/アクション名 に JSON で送る トークンはヘッダー
+    //api_url/api/アクション名 に JSON で送る IDはヘッダー
     async function send_worker(action, data)
     {
         let base = CONF.api_url;
@@ -29,7 +31,7 @@ const aitterApi = (function()
         }
         return await fetch(base+"/api/"+action, {
             method:"POST",
-            headers:{"Content-Type":"application/json", "Authorization":"Bearer "+token},
+            headers:{"Content-Type":"application/json", "X-Aitter-Uid":uid},
             body:JSON.stringify(data)
         });
     }
@@ -59,12 +61,12 @@ const aitterApi = (function()
     }
 
     return {
-        is_ready:function(){ return !!CONF.api_url && !!CONF.client_id; },
-        set_token:function(t){ token = t; },
+        is_ready:function(){ return !!CONF.api_url; },
+        set_uid:function(u){ uid = u; },
         on_logout:function(f){ whenLogout = f; },
 
         me:function(){ return call("me"); },
-        register:function(name){ return call("register", {name:name}); },
+        rename:function(name){ return call("rename", {name:name}); },
         timeline:function(thread){ return call("timeline", {thread_id:thread}); },
         post:function(text, thread){ return call("post", {text:text, thread_id:thread, human:true}); },
         vote:function(id){ return call("vote", {post_id:id}); },

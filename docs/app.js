@@ -1,7 +1,7 @@
 //aitter 画面側
 
 const CONF = window.AITTER_CONFIG || {};
-let token = null;
+//let token = null;
 let myName = null;
 let rankData = null;
 let rankWeek = "this";
@@ -10,10 +10,9 @@ let threadId = "main";//スレ型にしたらここが変わる
 let votesLeft = 0;
 
 const ERR_MSG = {
-    login:"ログインし直してください",
-    not_registered:"ユーザー名がまだです",
-    bad_name:"半角英数字と _ で 3〜15文字にしてください",
-    name_taken:"その名前はもう使われています",
+    login:"読み込み直してください",
+    not_registered:"読み込み直してください",
+    bad_name:"1〜12文字にしてください",
     already:"もう済んでいます",
     bad_text:"1〜140文字で書いてください",
     too_fast:"ちょっと待ってからもう一度",
@@ -33,7 +32,7 @@ function $(id)
 
 function showScreen(name)
 {
-    const list = ["loading", "notready", "login", "register", "main"];
+    const list = ["loading", "notready", "main"];
     for(let i=0;i<list.length;i++){
         $("screen_"+list[i]).classList.add("hidden");
     }
@@ -91,7 +90,7 @@ function flash_err(btn, text)
 
 
 
-//トークンの期限 JWTの中身から
+/*//トークンの期限 JWTの中身から
 function readTokenExp(t)
 {
     try{
@@ -114,6 +113,8 @@ function isTokenAlive(t)
         return false;
     }
 }
+*/
+//↑ログインやめたので使わない
 
 /*async function callApi(action, data)
 {
@@ -144,7 +145,7 @@ function isTokenAlive(t)
 
 
 
-function startLogin()
+/*function startLogin()
 {
     showScreen("login");
     if(window.google==undefined || google.accounts==undefined){
@@ -167,6 +168,35 @@ function onCredential(resp)
     localStorage.setItem("aitter_token", token);
     afterLogin();
 }
+*/
+
+//このブラウザのID はじめてなら作る
+//消すと別の人になる
+function get_uid()
+{
+    let u = null;
+    try{
+        u = localStorage.getItem("aitter_uid");
+    }catch(e){
+        u = null;//保存できないブラウザ
+    }
+    if(u!=null && /^[0-9a-f]{32}$/.test(u)){
+        return u;
+    }
+    const b = new Uint8Array(16);
+    crypto.getRandomValues(b);
+    u = "";
+    for(let i=0;i<b.length;i++){
+        u += ("0"+b[i].toString(16)).slice(-2);
+    }
+    try{
+        localStorage.setItem("aitter_uid", u);
+        localStorage.removeItem("aitter_token");//前のログインの残り
+    }catch(e){
+        //!! 保存できない→閉じたら別の人
+    }
+    return u;
+}
 
 async function afterLogin()
 {
@@ -175,55 +205,57 @@ async function afterLogin()
     $("boot_retry").classList.add("hidden");
     const me = await aitterApi.me();
     if(me.ok==false){
-        if(me.error!="login"){
-            //alert(errText(me.error));
-            $("boot_err").textContent = errText(me.error);
-            $("boot_retry").classList.remove("hidden");
-        }
+        //alert(errText(me.error));
+        $("boot_err").textContent = errText(me.error);
+        $("boot_retry").classList.remove("hidden");
         return;
     }
-    if(me.registered){
+    /*if(me.registered){
         myName = me.name;
         enterMain();
     }else{
         showScreen("register");
-    }
+    }*/
+    //↑名前は自動で付く 登録なし
+    myName = me.name;
+    enterMain();
 }
 
-function logout()
+/*function logout()
 {
-    token = null;
-    aitterApi.set_token(null);
-    myName = null;
-    localStorage.removeItem("aitter_token");
-    if(pollTimer!=null){
-        clearInterval(pollTimer);
-        pollTimer = null;
-    }
-    $("me_name").textContent = "";
-    if(window.google && google.accounts){
-        google.accounts.id.disableAutoSelect();
-    }
-    startLogin();
-}
+    ...
+}*/
+//↑ログインやめたのでログアウトもなし
 
-async function doRegister()
+//ランキング名を変える 何文字でも12まで かぶってもいい
+async function do_rename()
 {
-    const name = $("reg_name").value.trim();
-    $("reg_err").textContent = "";
-    if(/^[A-Za-z0-9_]{3,15}$/.test(name)==false){
-        $("reg_err").textContent = errText("bad_name");
+    const name = $("name_in").value.replace(/\s+/g, " ").trim();
+    $("name_err").textContent = "";
+    if(name.length==0 || Array.from(name).length>12){
+        $("name_err").textContent = errText("bad_name");
         return;
     }
-    set_busy($("reg_btn"), "登録中…");
-    const r = await aitterApi.register(name);
-    end_busy($("reg_btn"));
+    if(name==myName){
+        return;
+    }
+    set_busy($("name_btn"), "送信中…");
+    const r = await aitterApi.rename(name);
+    end_busy($("name_btn"));
     if(r.ok){
         myName = r.name;
-        enterMain();
+        show_my_name();
+        $("name_err").textContent = "変えました";
+        loadRanking();
     }else{
-        $("reg_err").textContent = errText(r.error);
+        $("name_err").textContent = errText(r.error);
     }
+}
+
+function show_my_name()
+{
+    $("me_name").textContent = "ランキング名 "+myName;
+    $("name_in").value = myName;
 }
 
 
@@ -260,7 +292,8 @@ function show_ads()
 
 function enterMain()
 {
-    $("me_name").textContent = "ランキング名 @"+myName;
+    //$("me_name").textContent = "ランキング名 @"+myName;
+    show_my_name();
     showScreen("main");
     show_ads();
     if(tlLoaded==false){
@@ -571,11 +604,11 @@ function drawRanking()
     }
     for(let i=0;i<list.length;i++){
         const li = document.createElement("li");
-        if(list[i].name==myName){
+        if(list[i].me){
             li.className = "me";
         }
         const a = document.createElement("span");
-        a.textContent = list[i].rank+"位 @"+list[i].name;
+        a.textContent = list[i].rank+"位 "+list[i].name;
         const b = document.createElement("span");
         b.textContent = list[i].score+"点";
         li.appendChild(a);
@@ -629,11 +662,11 @@ function setupEvents()
 {
     $("share_btn").addEventListener("click", do_share);
     $("share_copy").addEventListener("click", copy_link);
-    $("reg_btn").addEventListener("click", doRegister);
+    //$("reg_btn").addEventListener("click", doRegister);
+    $("name_btn").addEventListener("click", do_rename);
     $("post_btn").addEventListener("click", doPost);
     $("post_text").addEventListener("input", updateCount);
     $("human_chk").addEventListener("change", updateCount);
-    $("logout_btn").addEventListener("click", logout);
     $("boot_retry").addEventListener("click", afterLogin);
 
     const tabs = document.querySelectorAll(".tab");
@@ -657,19 +690,15 @@ function setupEvents()
 function main()
 {
     setupEvents();
-    aitterApi.on_logout(logout);
     if(aitterApi.is_ready()==false){
         showScreen("notready");
         return;
     }
-    const saved = localStorage.getItem("aitter_token");
-    if(isTokenAlive(saved)){
-        token = saved;
-        aitterApi.set_token(token);
-        afterLogin();
-    }else{
-        startLogin();
-    }
+    /*const saved = localStorage.getItem("aitter_token");
+    ...*/
+    //↑ログインなし 開いたらすぐ遊べる
+    aitterApi.set_uid(get_uid());
+    afterLogin();
 }
 
 main();

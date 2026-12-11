@@ -284,3 +284,23 @@ button.busy{
     margin: 0;
     align-self: center;
 }
+
+/*名前を変える 横に並べる*/
+#name_box{
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin-top: 12px;
+}
+#name_box label{
+    white-space: nowrap;
+    font-size: 14px;
+}
+#name_box input{
+    flex: 1;
+    width: auto;
+    min-width: 0;
+}
+#name_box button{
+    white-space: nowrap;
+}

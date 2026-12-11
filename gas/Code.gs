@@ -35,24 +35,28 @@ function doPost(e)
         return makeJson({ok:false, error:"bad_request"});
     }
 
-    const user = verifyToken(req.token);
-    if(user==null){
+    //const user = verifyToken(req.token);
+    //↑Googleログインやめた 信用されない
+    //ブラウザが作ったIDで見分ける
+    const uid = check_uid(req.uid);
+    if(uid==null){
         return makeJson({ok:false, error:"login"});
     }
+    const key = "b:"+uid;
 
     try{
         if(req.action=="me"){
-            return makeJson(getMe(user));
-        }else if(req.action=="register"){
-            return makeJson(registerUser(user, req.name));
+            return makeJson(get_or_make_user(key));
+        }else if(req.action=="rename"){
+            return makeJson(rename_user(key, req.name));
         }
 
-        //ここから先は登録済みだけ
-        const name = findUserName(user.sub);
+        //ここから先は me で作った人だけ
+        const name = findUserName(key);
         if(name==null){
             return makeJson({ok:false, error:"not_registered"});
         }
-        const me = {key:"g:"+user.sub, name:name};
+        const me = {key:key, name:name};
 
         const th = pickThread(req.thread_id);
         if(th==null){
@@ -96,7 +100,7 @@ function getProp(k)
 
 
 
-//Googleのトークン確認
+/*//Googleのトークン確認
 //tokeninfo に聞く→結果はキャッシュ
 function verifyToken(token)
 {
@@ -141,7 +145,21 @@ function verifyToken(token)
         cache.put(ck, JSON.stringify(user), left);
     }
     return user;
-}//finished
+}//finished*/
+//↑ブラウザのIDにしたので使わない
+
+//ブラウザが作るID 16進32文字
+//これがあればその人になれる 画面には出さない
+function check_uid(uid)
+{
+    if(typeof uid!="string"){
+        return null;
+    }
+    if(/^[0-9a-f]{32}$/.test(uid)==false){
+        return null;
+    }
+    return uid;
+}
 
 function sha256Hex(s)
 {
@@ -181,78 +199,122 @@ function getSheet(name)
     return getBook().getSheetByName(name);
 }
 
-function findUserName(sub)
+function findUserName(key)
 {
     const cache = CacheService.getScriptCache();
-    const hit = cache.get("user_"+sub);
+    const hit = cache.get("user_"+key);
     if(hit!=null){
         return hit;
     }
-    const sheet = getSheet("users");
-    const cell = sheet.getRange("A:A").createTextFinder("g:"+sub).matchEntireCell(true).findNext();
-    if(cell==null){
+    const row = find_user_row(key);
+    if(row<0){
         return null;
     }
-    const name = String(sheet.getRange(cell.getRow(), 2).getValue());
-    cache.put("user_"+sub, name, 21600);
+    const name = String(getSheet("users").getRange(row, 2).getValue());
+    cache.put("user_"+key, name, 21600);
     return name;
 }
 
-function getMe(user)
+function find_user_row(key)
 {
-    const name = findUserName(user.sub);
-    if(name==null){
-        return {ok:true, registered:false};
+    const sheet = getSheet("users");
+    const cell = sheet.getRange("A:A").createTextFinder(key).matchEntireCell(true).findNext();
+    if(cell==null){
+        return -1;
     }
-    return {ok:true, registered:true, name:name};
+    return cell.getRow();
 }
 
-function isValidName(name)
+//はじめての人は自動で名前を付ける あいったー123
+function get_or_make_user(key)
+{
+    const name = findUserName(key);
+    if(name!=null){
+        return {ok:true, name:name};
+    }
+    const lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try{
+        if(find_user_row(key)>=0){
+            return {ok:true, name:findUserName(key)};//同時に来た
+        }
+        const sheet = getSheet("users");
+        const nm = "あいったー"+sheet.getLastRow();
+        sheet.appendRow([asText(key), asText(nm), new Date()]);
+        const cache = CacheService.getScriptCache();
+        cache.put("user_"+key, nm, 21600);
+        cache.remove("names");
+        return {ok:true, name:nm, is_new:true};
+    }finally{
+        lock.releaseLock();
+    }
+}
+
+/*function isValidName(name)
+{
+    ...
+}*/
+//↑半角英数だけ やめた 日本語もOK かぶりもOK
+function clean_name(name)
 {
     if(typeof name!="string"){
-        return false;
+        return "";
     }
-    if(/^[A-Za-z0-9_]{3,15}$/.test(name)){
-        return true;
-    }else{
-        return false;
-    }
+    let t = name.replace(/[\u0000-\u001F\u007F\u200B-\u200F\u2028-\u202E\u2066-\u2069\uFEFF]/g, "");
+    t = t.replace(/\s+/g, " ").trim();
+    return t;
 }
 
-function registerUser(user, name)
+function rename_user(key, name)
 {
-    if(isValidName(name)==false){
+    const nm = clean_name(name);
+    if(nm.length==0 || Array.from(nm).length>12){
         return {ok:false, error:"bad_name"};
     }
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
     try{
-        if(findUserName(user.sub)!=null){
-            return {ok:false, error:"already"};
+        const row = find_user_row(key);
+        if(row<0){
+            return {ok:false, error:"not_registered"};
         }
-        const low = name.toLowerCase();
-        for(let i=0;i<AI_ACCOUNTS.length;i++){
-            if(AI_ACCOUNTS[i].name.toLowerCase()==low){
-                return {ok:false, error:"name_taken"};
-            }
-        }
-        const sheet = getSheet("users");
-        const last = sheet.getLastRow();
-        if(last>=2){
-            const names = sheet.getRange(2, 2, last-1, 1).getValues();
-            for(let i=0;i<names.length;i++){
-                if(String(names[i][0]).toLowerCase()==low){
-                    return {ok:false, error:"name_taken"};
-                }
-            }
-        }
-        sheet.appendRow([asText("g:"+user.sub), asText(name), new Date()]);
-        CacheService.getScriptCache().put("user_"+user.sub, name, 21600);
-        return {ok:true, name:name};
+        getSheet("users").getRange(row, 2).setValue(asText(nm));
+        const cache = CacheService.getScriptCache();
+        cache.put("user_"+key, nm, 21600);
+        cache.remove("names");//ランキングの名前
+        return {ok:true, name:nm};
     }finally{
         lock.releaseLock();
     }
 }//finished
+
+//key→今の名前 ランキング用
+function load_names()
+{
+    const cache = CacheService.getScriptCache();
+    const hit = cache.get("names");
+    if(hit!=null){
+        return JSON.parse(hit);
+    }
+    const map = {};
+    for(let i=0;i<AI_ACCOUNTS.length;i++){
+        map[AI_ACCOUNTS[i].key] = AI_ACCOUNTS[i].name;
+    }
+    const sheet = getSheet("users");
+    const last = sheet.getLastRow();
+    if(last>=2){
+        const rows = sheet.getRange(2, 1, last-1, 2).getValues();
+        for(let i=0;i<rows.length;i++){
+            map[String(rows[i][0])] = String(rows[i][1]);
+        }
+    }
+    try{
+        cache.put("names", JSON.stringify(map), 300);
+    }catch(err){
+        //大きすぎ 毎回読む
+    }
+    return map;
+}
 
 
 
@@ -352,7 +414,7 @@ function getTimeline(me, thread)
             likes:p.lk||0, liked:myLikes[p.id]==true, voted:vb.voted[p.id]==true, reported:myReports[p.id]==true});
     }
     //当たり外れは本人の点でだけわかる
-    const mine = findMine(getRankData().this_week, me.name);
+    const mine = findMine(getRankData().this_week, me.key);
     return {ok:true, thread_id:thread, posts:out, now:Date.now(),
         votes_left:vb.left, my_score:mine==null ? 0 : mine.score};
 }
@@ -737,15 +799,19 @@ function jstWeekStart(ms)
     return day0-back*86400000;
 }
 
+//名前は変えられるので key で数える
+//↑前は名前で数えてた
 function calcScores(from, to)
 {
     const postSheet = getSheet("posts");
     const voteSheet = getSheet("votes");
     const postMap = {};
+    const oldName = {};//名簿にいない人用 前のログイン
     if(postSheet.getLastRow()>=2){
         const rows = postSheet.getRange(2, 1, postSheet.getLastRow()-1, 4).getValues();
         for(let i=0;i<rows.length;i++){
-            postMap[String(rows[i][0])] = {author:String(rows[i][2]), is_ai:rows[i][3]===true};
+            postMap[String(rows[i][0])] = {author:String(rows[i][1]), is_ai:rows[i][3]===true};
+            oldName[String(rows[i][1])] = String(rows[i][2]);
         }
     }
     const score = {};
@@ -760,7 +826,8 @@ function calcScores(from, to)
             if(p==undefined){
                 continue;
             }
-            const voter = String(rows[i][3]);
+            const voter = String(rows[i][2]);
+            oldName[voter] = String(rows[i][3]);
             if(score[voter]==undefined){
                 score[voter]=0;
             }
@@ -776,14 +843,14 @@ function calcScores(from, to)
         }
     }
     const list = [];
-    for(const name in score){
-        list.push({name:name, score:score[name]});
+    for(const k in score){
+        list.push({key:k, old:oldName[k]||"", score:score[k]});
     }
     list.sort(function(a, b){
         if(b.score!=a.score){
             return b.score-a.score;
         }
-        return a.name<b.name ? -1 : 1;
+        return a.key<b.key ? -1 : 1;
     });
     let rank = 0;
     for(let i=0;i<list.length;i++){
@@ -822,16 +889,31 @@ function getRankData()
 function getRanking(me)
 {
     const data = getRankData();
-    return {ok:true, this_week:data.this_week.slice(0, 30), last_week:data.last_week.slice(0, 30),
-        my_this_week:findMine(data.this_week, me.name), my_last_week:findMine(data.last_week, me.name),
+    const names = load_names();
+    return {ok:true, this_week:for_show(data.this_week.slice(0, 30), names, me), last_week:for_show(data.last_week.slice(0, 30), names, me),
+        my_this_week:findMine(data.this_week, me.key), my_last_week:findMine(data.last_week, me.key),
         week_start:data.week_start, updated:data.updated};
 }
 
-function findMine(list, name)
+//key は絶対に出さない 名前と自分かどうかだけ
+function for_show(list, names, me)
+{
+    const out = [];
+    for(let i=0;i<list.length;i++){
+        let nm = names[list[i].key];
+        if(nm==undefined){
+            nm = list[i].old || ANON_NAME;
+        }
+        out.push({rank:list[i].rank, name:nm, score:list[i].score, me:list[i].key==me.key});
+    }
+    return out;
+}
+
+function findMine(list, key)
 {
     for(let i=0;i<list.length;i++){
-        if(list[i].name==name){
-            return list[i];
+        if(list[i].key==key){
+            return {rank:list[i].rank, score:list[i].score};
         }
     }
     return null;
@@ -1313,7 +1395,7 @@ function setup()
 {
     const ss = getBook();
     const heads = {
-        users:["sub", "name", "created_at"],
+        users:["key", "name", "created_at"],
         posts:["id", "author_key", "author_name", "is_ai", "text", "created_at", "thread_id", "no", "likes", "reports", "hidden"],
         votes:["key", "post_id", "voter_key", "voter_name", "created_at"],
         likes:["key", "post_id", "user_key", "created_at"],
@@ -1346,9 +1428,10 @@ function setup()
     if(!getProp("GEMINI_API_KEY")){
         console.log("GEMINI_API_KEY をスクリプト プロパティに入れてね");
     }
-    if(!getProp("GOOGLE_CLIENT_ID")){
+    /*if(!getProp("GOOGLE_CLIENT_ID")){
         console.log("GOOGLE_CLIENT_ID をスクリプト プロパティに入れてね");
-    }
+    }*/
+    //↑ログインやめた
     console.log("setup おわり");
 }
 
