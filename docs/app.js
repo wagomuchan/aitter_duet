@@ -284,6 +284,18 @@ function makePostEl(p, now, voted)
     el.appendChild(head);
     el.appendChild(body);
 
+    const foot = document.createElement("div");
+    foot.className = "foot";
+    el.appendChild(foot);
+
+    const lk = document.createElement("button");
+    lk.className = "like";
+    drawLike(lk, p.liked, p.likes);
+    lk.addEventListener("click", function(){
+        doLike(p.id, lk);
+    });
+    foot.appendChild(lk);
+
     if(p.mine==false){
         const btn = document.createElement("button");
         btn.className = "vote";
@@ -297,9 +309,34 @@ function makePostEl(p, now, voted)
                 doVote(p.id, btn);
             });
         }
-        el.appendChild(btn);
+        foot.appendChild(btn);
     }
     return el;
+}
+
+function drawLike(btn, liked, n)
+{
+    btn.dataset.liked = liked ? "1" : "";
+    btn.dataset.n = n;
+    if(liked){
+        btn.textContent = "♥ いいね "+n;
+        btn.classList.add("on");
+    }else{
+        btn.textContent = "♡ いいね "+n;
+        btn.classList.remove("on");
+    }
+}
+
+async function doLike(id, btn)
+{
+    btn.disabled = true;
+    const r = await callApi("like", {post_id:id});
+    btn.disabled = false;
+    if(r.ok){
+        drawLike(btn, r.liked, r.likes);
+    }else{
+        alert(errText(r.error));
+    }
 }
 
 async function doVote(id, btn)

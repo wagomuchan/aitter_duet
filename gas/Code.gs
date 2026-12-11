@@ -68,6 +68,8 @@ function doPost(e)
             return makeJson(addHumanPost(me, th, req.text));
         }else if(req.action=="vote"){
             return makeJson(addVote(me, req.post_id));
+        }else if(req.action=="like"){
+            return makeJson(toggleLike(me, req.post_id));
         }else if(req.action=="ranking"){
             return makeJson(getRanking(me));
         }
@@ -277,7 +279,7 @@ function rowThread(v)
 
 
 
-//posts: id, author_key, author_name, is_ai, text, created_at, thread_id, no
+//posts: id, author_key, author_name, is_ai, text, created_at, thread_id, no, likes
 //author は書き込んだ人 画面には出さない
 function readRecentPosts(n, thread)
 {
@@ -290,7 +292,7 @@ function readRecentPosts(n, thread)
     //増えたら多めに読んで絞る 後で考える
     const count = Math.min(n*THREADS.length, last-1);
     const top = last-count+1;
-    const rows = sheet.getRange(top, 1, count, 8).getValues();
+    const rows = sheet.getRange(top, 1, count, 9).getValues();
     const out = [];
     for(let i=rows.length-1;i>=0;i=i-1){
         if(rowThread(rows[i][6])!=thread){
@@ -307,7 +309,8 @@ function readRecentPosts(n, thread)
             is_ai:rows[i][3]===true,
             text:String(rows[i][4]),
             at:Math.floor(new Date(rows[i][5]).getTime()/60000)*60000,//秒は出さない 時刻でバレるので
-            no:no
+            no:no,
+            likes:Number(rows[i][8])||0
         });
         if(out.length>=n){
             break;
@@ -329,15 +332,17 @@ function getTimeline(me, thread)
         posts = [];
         for(let i=0;i<raw.length;i++){
             //is_ai は絶対に出さない
-            posts.push({id:raw[i].id, k:raw[i].author_key, no:raw[i].no, text:raw[i].text, at:raw[i].at});
+            posts.push({id:raw[i].id, k:raw[i].author_key, no:raw[i].no, text:raw[i].text, at:raw[i].at, lk:raw[i].likes});
         }
         cache.put(ck, JSON.stringify(posts), 15);
     }
     //名前は出さない 自分のかどうかだけ
+    const myLikes = readMyLikes(me);
     const out = [];
     for(let i=0;i<posts.length;i++){
         const p = posts[i];
-        out.push({id:p.id, no:p.no, name:ANON_NAME, text:p.text, at:p.at, mine:p.k==me.key});
+        out.push({id:p.id, no:p.no, name:ANON_NAME, text:p.text, at:p.at, mine:p.k==me.key,
+            likes:p.lk||0, liked:myLikes[p.id]==true});
     }
     return {ok:true, thread_id:thread, posts:out, now:Date.now()};
 }
@@ -393,7 +398,7 @@ function appendPost(author, isAi, text, thread)
 {
     const id = makePostId();
     const no = nextNo(thread);
-    getSheet("posts").appendRow([asText(id), asText(author.key), asText(author.name), isAi, asText(text), new Date(), asText(thread), no]);
+    getSheet("posts").appendRow([asText(id), asText(author.key), asText(author.name), isAi, asText(text), new Date(), asText(thread), no, 0]);
     CacheService.getScriptCache().remove("timeline_"+thread);
     note_post_time(isAi ? "ai_times" : "human_times");//AIの量決めに使う
     return id;
@@ -473,6 +478,77 @@ function addVote(me, postId)
     }
     return {ok:true};
 }//finished
+
+
+
+//いいね 点には関係ない
+//likes: key, post_id, user_key, created_at
+function readMyLikes(me)
+{
+    const out = {};
+    const sheet = getSheet("likes");
+    if(sheet==null){
+        return out;//setup前
+    }
+    const last = sheet.getLastRow();
+    if(last<2){
+        return out;
+    }
+    //全部読んでる 増えたら考える
+    const rows = sheet.getRange(2, 2, last-1, 2).getValues();
+    for(let i=0;i<rows.length;i++){
+        if(String(rows[i][1])==me.key){
+            out[String(rows[i][0])] = true;
+        }
+    }
+    return out;
+}
+
+//押すたびに つける⇔外す
+function toggleLike(me, postId)
+{
+    if(typeof postId!="string" || /^p[0-9a-f]{16}$/.test(postId)==false){
+        return {ok:false, error:"bad_post"};
+    }
+    const lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try{
+        const posts = getSheet("posts");
+        const pc = posts.getRange("A:A").createTextFinder(postId).matchEntireCell(true).findNext();
+        if(pc==null){
+            return {ok:false, error:"bad_post"};
+        }
+        const likes = getSheet("likes");
+        const key = postId+"|"+me.key;
+        const lc = likes.getRange("A:A").createTextFinder(key).matchEntireCell(true).findNext();
+        let liked;
+        if(lc!=null){
+            likes.deleteRow(lc.getRow());
+            liked = false;
+        }else{
+            likes.appendRow([asText(key), asText(postId), asText(me.key), new Date()]);
+            liked = true;
+        }
+        const cnt = posts.getRange(pc.getRow(), 9);
+        let n = Number(cnt.getValue())||0;
+        if(liked){
+            n++;
+        }else{
+            n = n-1;
+        }
+        if(n<0){
+            n = 0;//!! 念のため
+        }
+        cnt.setValue(n);
+        const cache = CacheService.getScriptCache();
+        for(let i=0;i<THREADS.length;i++){
+            cache.remove("timeline_"+THREADS[i]);
+        }
+        return {ok:true, liked:liked, likes:n};
+    }finally{
+        lock.releaseLock();
+    }
+}
 
 
 
@@ -796,8 +872,9 @@ function setup()
     const ss = getBook();
     const heads = {
         users:["sub", "name", "created_at"],
-        posts:["id", "author_key", "author_name", "is_ai", "text", "created_at", "thread_id", "no"],
-        votes:["key", "post_id", "voter_key", "voter_name", "created_at"]
+        posts:["id", "author_key", "author_name", "is_ai", "text", "created_at", "thread_id", "no", "likes"],
+        votes:["key", "post_id", "voter_key", "voter_name", "created_at"],
+        likes:["key", "post_id", "user_key", "created_at"]
     };
     for(const name in heads){
         let sh = ss.getSheetByName(name);

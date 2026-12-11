@@ -150,6 +150,21 @@ input[type=text], textarea{
     white-space: pre-wrap;
     word-break: break-word;
 }
+.post .foot{
+    display: flex;
+    gap: 8px;
+}
+/* いいねはピンク 告発の赤と分ける */
+.post .like{
+    border-color: #d63384;
+    color: #d63384;
+    font-size: 13px;
+    padding: 3px 10px;
+}
+.post .like.on{
+    background: #d63384;
+    color: #fff;
+}
 /* 人狼の告発→赤 */
 .post .vote{
     border-color: #c0392b;
