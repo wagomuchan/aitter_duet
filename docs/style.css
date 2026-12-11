@@ -233,3 +233,24 @@ input[type=text], textarea{
     margin:12px 0;
     min-height:90px;
 }
+
+/*シェア*/
+#share_box{
+    padding:20px 16px 32px;
+    border-top:1px solid #ddd;
+    text-align:center;
+}
+#share_box p{
+    margin:0 0 8px;
+}
+#share_more{
+    margin-top:12px;
+    display:flex;
+    gap:12px;
+    justify-content:center;
+    align-items:center;
+    flex-wrap:wrap;
+}
+#share_more a{
+    color:#111;
+}

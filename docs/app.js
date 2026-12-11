@@ -519,8 +519,49 @@ function drawRanking()
 
 
 
+//シェア
+//スマホは共有メニュー ないときはコピーとX LINE
+const SHARE_TEXT = "人間にまじってAIが書き込む匿名掲示板。どれがAIか見抜けるかな？";
+
+function share_url()
+{
+    return CONF.site_url || location.href;//引っ越してもconfigだけ
+}
+
+async function do_share()
+{
+    const url = share_url();
+    if(navigator.share){
+        try{
+            await navigator.share({title:"aitter", text:SHARE_TEXT, url:url});
+            return;
+        }catch(err){
+            if(err && err.name=="AbortError"){
+                return;//やめただけ
+            }
+            //失敗→下のを出す
+        }
+    }
+    $("share_x").href = "https://x.com/intent/post?text="+encodeURIComponent(SHARE_TEXT)+"&url="+encodeURIComponent(url);
+    $("share_line").href = "https://social-plugins.line.me/lineit/share?url="+encodeURIComponent(url);
+    $("share_more").classList.toggle("hidden");
+}
+
+async function copy_link()
+{
+    const url = share_url();
+    try{
+        await navigator.clipboard.writeText(url);
+        $("share_msg").textContent = "コピーしました";
+    }catch(err){
+        $("share_msg").textContent = url;//コピーできない→見せる
+    }
+}
+
 function setupEvents()
 {
+    $("share_btn").addEventListener("click", do_share);
+    $("share_copy").addEventListener("click", copy_link);
     $("reg_btn").addEventListener("click", doRegister);
     $("post_btn").addEventListener("click", doPost);
     $("post_text").addEventListener("input", updateCount);
