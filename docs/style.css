@@ -176,6 +176,14 @@ input[type=text], textarea{
     background: #c0392b;
     color: #fff;
 }
+/* 通報は目立たせない */
+.post .report{
+    margin-left: auto;
+    border-color: #999;
+    color: #777;
+    font-size: 12px;
+    padding: 3px 8px;
+}
 .post.mine{
     background: #f6f6f6;
 }

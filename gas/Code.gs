@@ -70,6 +70,8 @@ function doPost(e)
             return makeJson(addVote(me, req.post_id));
         }else if(req.action=="like"){
             return makeJson(toggleLike(me, req.post_id));
+        }else if(req.action=="report"){
+            return makeJson(addReport(me, req.post_id));
         }else if(req.action=="ranking"){
             return makeJson(getRanking(me));
         }
@@ -292,11 +294,14 @@ function readRecentPosts(n, thread)
     //増えたら多めに読んで絞る 後で考える
     const count = Math.min(n*THREADS.length, last-1);
     const top = last-count+1;
-    const rows = sheet.getRange(top, 1, count, 9).getValues();
+    const rows = sheet.getRange(top, 1, count, 11).getValues();
     const out = [];
     for(let i=rows.length-1;i>=0;i=i-1){
         if(rowThread(rows[i][6])!=thread){
             continue;
+        }
+        if(rows[i][10]===true){
+            continue;//通報で隠した
         }
         let no = Number(rows[i][7]);
         if(!(no>0)){
@@ -338,12 +343,13 @@ function getTimeline(me, thread)
     }
     //名前は出さない 自分のかどうかだけ
     const myLikes = readMyLikes(me);
+    const myReports = readMyReports(me);
     const vb = readVoteBox(me);
     const out = [];
     for(let i=0;i<posts.length;i++){
         const p = posts[i];
         out.push({id:p.id, no:p.no, name:ANON_NAME, text:p.text, at:p.at, mine:p.k==me.key,
-            likes:p.lk||0, liked:myLikes[p.id]==true, voted:vb.voted[p.id]==true});
+            likes:p.lk||0, liked:myLikes[p.id]==true, voted:vb.voted[p.id]==true, reported:myReports[p.id]==true});
     }
     //当たり外れは本人の点でだけわかる
     const mine = findMine(getRankData().this_week, me.name);
@@ -402,7 +408,7 @@ function appendPost(author, isAi, text, thread)
 {
     const id = makePostId();
     const no = nextNo(thread);
-    getSheet("posts").appendRow([asText(id), asText(author.key), asText(author.name), isAi, asText(text), new Date(), asText(thread), no, 0]);
+    getSheet("posts").appendRow([asText(id), asText(author.key), asText(author.name), isAi, asText(text), new Date(), asText(thread), no, 0, 0, false]);
     CacheService.getScriptCache().remove("timeline_"+thread);
     note_post_time(isAi ? "ai_times" : "human_times");//AIの量決めに使う
     return id;
@@ -476,7 +482,20 @@ function countCells(sheetName, col, key)
 
 function calcVoteBox(me)
 {
-    const posted = countCells("posts", "B", me.key).length;
+    //const posted = countCells("posts", "B", me.key).length;
+    //↑隠された書き込みの分は数えない
+    let posted = 0;
+    const ps = getSheet("posts");
+    const last = ps.getLastRow();
+    if(last>=2){
+        const keys = ps.getRange(2, 2, last-1, 1).getValues();
+        const hid = ps.getRange(2, 11, last-1, 1).getValues();
+        for(let i=0;i<keys.length;i++){
+            if(String(keys[i][0])==me.key && hid[i][0]!==true){
+                posted++;
+            }
+        }
+    }
     const vcells = countCells("votes", "C", me.key);
     const voted = {};
     if(vcells.length>0){
@@ -538,6 +557,81 @@ function addVote(me, postId)
     }
     return {ok:true, votes_left:left};
 }//finished
+
+
+
+//通報 ちがう人が DEFAULT_REPORTS_TO_HIDE 人押したら隠す
+//スクリプト プロパティ REPORTS_TO_HIDE で変えられる
+//隠したのは hidden_posts に残す 戻すときは posts の hidden を FALSE に
+//reports: key, post_id, user_key, created_at
+const DEFAULT_REPORTS_TO_HIDE = 10;
+
+function readMyReports(me)
+{
+    const out = {};
+    const sheet = getSheet("reports");
+    if(sheet==null){
+        return out;//setup前
+    }
+    const last = sheet.getLastRow();
+    if(last<2){
+        return out;
+    }
+    const rows = sheet.getRange(2, 2, last-1, 2).getValues();
+    for(let i=0;i<rows.length;i++){
+        if(String(rows[i][1])==me.key){
+            out[String(rows[i][0])] = true;
+        }
+    }
+    return out;
+}
+
+function addReport(me, postId)
+{
+    if(typeof postId!="string" || /^p[0-9a-f]{16}$/.test(postId)==false){
+        return {ok:false, error:"bad_post"};
+    }
+    let hidden = false;
+    const lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try{
+        const ps = getSheet("posts");
+        const cell = ps.getRange("A:A").createTextFinder(postId).matchEntireCell(true).findNext();
+        if(cell==null){
+            return {ok:false, error:"bad_post"};
+        }
+        const r = cell.getRow();
+        const row = ps.getRange(r, 1, 1, 11).getValues()[0];
+        if(String(row[1])==me.key){
+            return {ok:false, error:"own_post"};
+        }
+        const rs = getSheet("reports");
+        const key = postId+"|"+me.key;
+        if(rs.getRange("A:A").createTextFinder(key).matchEntireCell(true).findNext()!=null){
+            return {ok:false, error:"already"};
+        }
+        rs.appendRow([asText(key), asText(postId), asText(me.key), new Date()]);
+        const n = (Number(row[9])||0)+1;
+        ps.getRange(r, 10).setValue(n);
+        const need = num_prop("REPORTS_TO_HIDE", DEFAULT_REPORTS_TO_HIDE);
+        const hs = getSheet("hidden_posts");
+        //一回戻したのはもう隠さない
+        if(n>=need && row[10]!==true && hs.getRange("A:A").createTextFinder(postId).matchEntireCell(true).findNext()==null){
+            ps.getRange(r, 11).setValue(true);
+            hs.appendRow([asText(postId), row[7], asText(row[4]), asText(row[2]), row[3]===true, n, new Date()]);
+            hidden = true;
+            CacheService.getScriptCache().remove("vb_"+String(row[1]));//書いた人の権利1回減る
+        }
+        if(hidden){
+            for(let i=0;i<THREADS.length;i++){
+                CacheService.getScriptCache().remove("timeline_"+THREADS[i]);
+            }
+        }
+    }finally{
+        lock.releaseLock();
+    }
+    return {ok:true, hidden:hidden};
+}
 
 
 
@@ -936,9 +1030,11 @@ function setup()
     const ss = getBook();
     const heads = {
         users:["sub", "name", "created_at"],
-        posts:["id", "author_key", "author_name", "is_ai", "text", "created_at", "thread_id", "no", "likes"],
+        posts:["id", "author_key", "author_name", "is_ai", "text", "created_at", "thread_id", "no", "likes", "reports", "hidden"],
         votes:["key", "post_id", "voter_key", "voter_name", "created_at"],
-        likes:["key", "post_id", "user_key", "created_at"]
+        likes:["key", "post_id", "user_key", "created_at"],
+        reports:["key", "post_id", "user_key", "created_at"],
+        hidden_posts:["post_id", "no", "text", "author_name", "is_ai", "reports", "hidden_at"]
     };
     for(const name in heads){
         let sh = ss.getSheetByName(name);

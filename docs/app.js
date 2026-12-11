@@ -303,6 +303,19 @@ function makePostEl(p, now)
             });
         }
         foot.appendChild(btn);
+
+        const rp = document.createElement("button");
+        rp.className = "report";
+        if(p.reported){
+            rp.textContent = "通報済み";
+            rp.disabled = true;
+        }else{
+            rp.textContent = "通報";
+            rp.addEventListener("click", function(){
+                doReport(p.id, rp);
+            });
+        }
+        foot.appendChild(rp);
     }
     return el;
 }
@@ -340,6 +353,24 @@ async function doVote(id, btn)
         btn.textContent = "AIだと思う 済";
         btn.classList.add("done");
         loadTimeline();//点と残り回数
+    }else{
+        btn.disabled = false;
+        alert(errText(r.error));
+    }
+}
+
+async function doReport(id, btn)
+{
+    if(confirm("この書き込みを通報しますか？（取り消せません）")==false){
+        return;
+    }
+    btn.disabled = true;
+    const r = await callApi("report", {post_id:id});
+    if(r.ok || r.error=="already"){
+        btn.textContent = "通報済み";
+        if(r.hidden){
+            loadTimeline();
+        }
     }else{
         btn.disabled = false;
         alert(errText(r.error));
