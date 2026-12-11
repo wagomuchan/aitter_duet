@@ -71,7 +71,7 @@ function isTokenAlive(t)
     }
 }
 
-async function callApi(action, data)
+/*async function callApi(action, data)
 {
     const body = Object.assign({action:action, token:token}, data || {});
     let res;
@@ -95,7 +95,8 @@ async function callApi(action, data)
         logout();
     }
     return json;
-}
+}*/
+//↑api.js に引っ越した サーバー替えても画面はそのまま
 
 
 
@@ -118,13 +119,14 @@ function startLogin()
 function onCredential(resp)
 {
     token = resp.credential;
+    aitterApi.set_token(token);
     localStorage.setItem("aitter_token", token);
     afterLogin();
 }
 
 async function afterLogin()
 {
-    const me = await callApi("me");
+    const me = await aitterApi.me();
     if(me.ok==false){
         if(me.error!="login"){
             alert(errText(me.error));
@@ -142,6 +144,7 @@ async function afterLogin()
 function logout()
 {
     token = null;
+    aitterApi.set_token(null);
     myName = null;
     localStorage.removeItem("aitter_token");
     if(pollTimer!=null){
@@ -164,7 +167,7 @@ async function doRegister()
         return;
     }
     $("reg_btn").disabled = true;
-    const r = await callApi("register", {name:name});
+    const r = await aitterApi.register(name);
     $("reg_btn").disabled = false;
     if(r.ok){
         myName = r.name;
@@ -176,10 +179,41 @@ async function doRegister()
 
 
 
+//広告 config の ads.on が true のときだけ
+//いまは off なので何もしない
+let adsDone = false;
+function show_ads()
+{
+    const ad = CONF.ads || {};
+    if(adsDone || ad.on!==true){
+        return;
+    }
+    if(/^ca-pub-\d+$/.test(ad.client)==false || /^\d+$/.test(ad.slot)==false){
+        return;//!! 番号が変なら出さない
+    }
+    adsDone = true;
+    const s = document.createElement("script");
+    s.async = true;
+    s.src = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client="+ad.client;
+    s.crossOrigin = "anonymous";
+    document.head.appendChild(s);
+    const ins = document.createElement("ins");
+    ins.className = "adsbygoogle";
+    ins.style.display = "block";
+    ins.dataset.adClient = ad.client;
+    ins.dataset.adSlot = ad.slot;
+    ins.dataset.adFormat = "auto";
+    ins.dataset.fullWidthResponsive = "true";
+    $("ad_box").appendChild(ins);
+    $("ad_box").classList.remove("hidden");
+    (window.adsbygoogle = window.adsbygoogle || []).push({});
+}
+
 function enterMain()
 {
     $("me_name").textContent = "ランキング名 @"+myName;
     showScreen("main");
+    show_ads();
     loadTimeline();
     if(pollTimer==null){
         pollTimer = setInterval(function(){
@@ -216,7 +250,7 @@ function agoText(ms, now)
 
 async function loadTimeline()
 {
-    const r = await callApi("timeline", {thread_id:threadId});
+    const r = await aitterApi.timeline(threadId);
     if(r.ok==false){
         return;
     }
@@ -336,7 +370,7 @@ function drawLike(btn, liked, n)
 async function doLike(id, btn)
 {
     btn.disabled = true;
-    const r = await callApi("like", {post_id:id});
+    const r = await aitterApi.like(id);
     btn.disabled = false;
     if(r.ok){
         drawLike(btn, r.liked, r.likes);
@@ -348,7 +382,7 @@ async function doLike(id, btn)
 async function doVote(id, btn)
 {
     btn.disabled = true;
-    const r = await callApi("vote", {post_id:id});
+    const r = await aitterApi.vote(id);
     if(r.ok || r.error=="already"){
         btn.textContent = "AIだと思う 済";
         btn.classList.add("done");
@@ -365,7 +399,7 @@ async function doReport(id, btn)
         return;
     }
     btn.disabled = true;
-    const r = await callApi("report", {post_id:id});
+    const r = await aitterApi.report(id);
     if(r.ok || r.error=="already"){
         btn.textContent = "通報済み";
         if(r.hidden){
@@ -390,7 +424,7 @@ async function doPost()
         return;
     }
     $("post_btn").disabled = true;
-    const r = await callApi("post", {text:text, thread_id:threadId, human:true});
+    const r = await aitterApi.post(text, threadId);
     if(r.ok){
         $("post_text").value = "";
         $("human_chk").checked = false;//毎回チェックし直し
@@ -437,7 +471,7 @@ async function loadRanking()
 {
     $("rank_list").textContent = "";
     $("my_rank").textContent = "読み込み中…";
-    const r = await callApi("ranking");
+    const r = await aitterApi.ranking();
     if(r.ok==false){
         $("my_rank").textContent = errText(r.error);
         return;
@@ -514,13 +548,15 @@ function setupEvents()
 function main()
 {
     setupEvents();
-    if(!CONF.api_url || !CONF.client_id){
+    aitterApi.on_logout(logout);
+    if(aitterApi.is_ready()==false){
         showScreen("notready");
         return;
     }
     const saved = localStorage.getItem("aitter_token");
     if(isTokenAlive(saved)){
         token = saved;
+        aitterApi.set_token(token);
         afterLogin();
     }else{
         startLogin();
