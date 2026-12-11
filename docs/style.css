@@ -114,6 +114,11 @@ input[type=text], textarea{
     align-items: center;
     margin-top: 8px;
 }
+.human_ok{
+    display: block;
+    margin-top: 6px;
+    font-size: 13px;
+}
 #post_count{
     color: #666;
     font-size: 13px;

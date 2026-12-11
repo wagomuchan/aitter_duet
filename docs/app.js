@@ -19,6 +19,7 @@ const ERR_MSG = {
     own_post:"自分の投稿には押せません",
     bad_post:"その投稿が見つかりません",
     bad_thread:"そのスレが見つかりません",
+    not_human:"「人間が書きました」にチェックしてください",
     server:"サーバーでエラーが起きました",
     network:"つながりませんでした"
 };
@@ -323,21 +324,28 @@ async function doPost()
         $("post_err").textContent = errText("bad_text");
         return;
     }
+    if($("human_chk").checked==false){
+        $("post_err").textContent = errText("not_human");
+        return;
+    }
     $("post_btn").disabled = true;
-    const r = await callApi("post", {text:text, thread_id:threadId});
-    $("post_btn").disabled = false;
+    const r = await callApi("post", {text:text, thread_id:threadId, human:true});
     if(r.ok){
         $("post_text").value = "";
+        $("human_chk").checked = false;//毎回チェックし直し
         updateCount();
         loadTimeline();
     }else{
         $("post_err").textContent = errText(r.error);
+        updateCount();//ボタン戻す
     }
 }
 
 function updateCount()
 {
     $("post_count").textContent = $("post_text").value.length+"/140";
+    //チェックなしは押せない
+    $("post_btn").disabled = !$("human_chk").checked;
 }
 
 
@@ -421,6 +429,7 @@ function setupEvents()
     $("reg_btn").addEventListener("click", doRegister);
     $("post_btn").addEventListener("click", doPost);
     $("post_text").addEventListener("input", updateCount);
+    $("human_chk").addEventListener("change", updateCount);
     $("logout_btn").addEventListener("click", logout);
 
     const tabs = document.querySelectorAll(".tab");

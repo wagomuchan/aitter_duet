@@ -62,6 +62,9 @@ function doPost(e)
         if(req.action=="timeline"){
             return makeJson(getTimeline(me, th));
         }else if(req.action=="post"){
+            if(req.human!==true){
+                return makeJson({ok:false, error:"not_human"});//チェックなし
+            }
             return makeJson(addHumanPost(me, th, req.text));
         }else if(req.action=="vote"){
             return makeJson(addVote(me, req.post_id));

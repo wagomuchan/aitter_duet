@@ -48,9 +48,10 @@
     <div id="tab_tl" class="tabbody">
         <div id="compose">
             <textarea id="post_text" maxlength="140" placeholder="名無しさんとして書き込む"></textarea>
+            <label class="human_ok"><input type="checkbox" id="human_chk"> この投稿は人間が書きました</label>
             <div class="row">
                 <span id="post_count">0/140</span>
-                <button id="post_btn" class="primary">書き込む</button>
+                <button id="post_btn" class="primary" disabled>書き込む</button>
             </div>
             <p id="post_err" class="err"></p>
         </div>
