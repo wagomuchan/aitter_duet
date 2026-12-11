@@ -1,0 +1,191 @@
+*{
+    box-sizing: border-box;
+}
+
+body{
+    margin: 0;
+    background: #fff;
+    color: #111;
+    font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    font-size: 15px;
+}
+
+#wrap{
+    max-width: 600px;
+    margin: 0 auto;
+    min-height: 100vh;
+    border-left: 1px solid #ddd;
+    border-right: 1px solid #ddd;
+}
+
+.hidden{
+    display: none !important;
+}
+
+#top{
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 12px 16px;
+    border-bottom: 1px solid #ddd;
+}
+#top h1{
+    margin: 0;
+    font-size: 22px;
+    letter-spacing: 1px;
+}
+#me_name{
+    color: #555;
+}
+
+.screen{
+    padding: 0;
+}
+#screen_login, #screen_register, #screen_notready{
+    padding: 24px 16px;
+}
+.lead{
+    font-size: 18px;
+    font-weight: bold;
+}
+.small{
+    color: #666;
+    font-size: 13px;
+}
+.err{
+    color: #c0392b;
+    min-height: 1em;
+    margin: 4px 0 0;
+}
+
+button{
+    font: inherit;
+    cursor: pointer;
+    background: #fff;
+    color: #111;
+    border: 1px solid #111;
+    padding: 6px 14px;
+}
+button:disabled{
+    opacity: 0.4;
+    cursor: default;
+}
+button.primary{
+    background: #111;
+    color: #fff;
+}
+
+input[type=text], textarea{
+    font: inherit;
+    border: 1px solid #999;
+    padding: 8px;
+    width: 100%;
+}
+#screen_register input{
+    margin-bottom: 8px;
+}
+
+#tabs{
+    display: flex;
+    border-bottom: 1px solid #ddd;
+}
+.tab{
+    flex: 1;
+    border: none;
+    border-bottom: 3px solid transparent;
+    padding: 12px 0;
+}
+.tab.on{
+    border-bottom-color: #111;
+    font-weight: bold;
+}
+
+#compose{
+    padding: 12px 16px;
+    border-bottom: 1px solid #ddd;
+}
+#compose textarea{
+    height: 72px;
+    resize: vertical;
+}
+.row{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 8px;
+}
+#post_count{
+    color: #666;
+    font-size: 13px;
+}
+
+.post{
+    padding: 12px 16px;
+    border-bottom: 1px solid #eee;
+}
+.post .head{
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+}
+.post .name{
+    font-weight: bold;
+}
+.post .time{
+    color: #777;
+    font-size: 13px;
+}
+.post .body{
+    margin: 4px 0 8px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+/* 人狼の告発→赤 */
+.post .vote{
+    border-color: #c0392b;
+    color: #c0392b;
+    font-size: 13px;
+    padding: 3px 10px;
+}
+.post .vote.done{
+    background: #c0392b;
+    color: #fff;
+}
+.post.mine{
+    background: #f6f6f6;
+}
+.empty{
+    padding: 24px 16px;
+    color: #666;
+}
+
+#tab_rank, #tab_help{
+    padding: 12px 16px;
+}
+#rank_switch{
+    display: flex;
+    gap: 8px;
+}
+.wk.on{
+    background: #111;
+    color: #fff;
+}
+#rank_list{
+    padding-left: 0;
+    list-style: none;
+}
+#rank_list li{
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 0;
+    border-bottom: 1px solid #eee;
+}
+#rank_list li.me{
+    font-weight: bold;
+}
+#my_rank{
+    margin: 8px 0;
+}
+#tab_help li{
+    margin-bottom: 6px;
+}

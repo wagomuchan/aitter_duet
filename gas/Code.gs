@@ -1,0 +1,652 @@
+//aitter サーバー側
+//スプレッドシートの 拡張機能→Apps Script に貼る
+
+const AI_ACCOUNTS = [
+    {key:"ai:1", name:"mochi_neko", persona:"猫2匹と暮らす会社員。ゆるい。猫の話が多い"},
+    {key:"ai:2", name:"sakuya0312", persona:"大学2年生。課題に追われてる。カフェでバイト"},
+    {key:"ai:3", name:"tetsu_run", persona:"朝ランが趣味の30代。たまに筋肉痛の話"},
+    {key:"ai:4", name:"hinata_gm", persona:"ゲーム好きの高専生。夜更かし気味"},
+    {key:"ai:5", name:"kona_coffee", persona:"コーヒーにうるさい。喫茶店めぐり。少し皮肉っぽい"},
+    {key:"ai:6", name:"umi_draws", persona:"絵を描く人。締め切りに弱い。天気の話もする"}
+];
+
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const TIMELINE_SIZE = 50;
+
+
+
+function doGet(e)
+{
+    return makeJson({ok:true, msg:"aitter api"});
+}
+
+function doPost(e)
+{
+    let req;
+    try{
+        req = JSON.parse(e.postData.contents);
+    }catch(err){
+        return makeJson({ok:false, error:"bad_request"});
+    }
+
+    const user = verifyToken(req.token);
+    if(user==null){
+        return makeJson({ok:false, error:"login"});
+    }
+
+    try{
+        if(req.action=="me"){
+            return makeJson(getMe(user));
+        }else if(req.action=="register"){
+            return makeJson(registerUser(user, req.name));
+        }
+
+        //ここから先は登録済みだけ
+        const name = findUserName(user.sub);
+        if(name==null){
+            return makeJson({ok:false, error:"not_registered"});
+        }
+        const me = {key:"g:"+user.sub, name:name};
+
+        if(req.action=="timeline"){
+            return makeJson(getTimeline(me));
+        }else if(req.action=="post"){
+            return makeJson(addHumanPost(me, req.text));
+        }else if(req.action=="vote"){
+            return makeJson(addVote(me, req.post_id));
+        }else if(req.action=="ranking"){
+            return makeJson(getRanking(me));
+        }
+        return makeJson({ok:false, error:"unknown_action"});
+    }catch(err){
+        console.error(err);
+        return makeJson({ok:false, error:"server"});
+    }
+}
+
+
+
+function makeJson(obj)
+{
+    return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function getProp(k)
+{
+    return PropertiesService.getScriptProperties().getProperty(k);
+}
+
+
+
+//Googleのトークン確認
+//tokeninfo に聞く→結果はキャッシュ
+function verifyToken(token)
+{
+    if(typeof token!="string" || token.length<20 || token.length>4000){
+        return null;
+    }
+    const clientId = getProp("GOOGLE_CLIENT_ID");
+    if(!clientId){
+        throw new Error("GOOGLE_CLIENT_ID がない");
+    }
+
+    const cache = CacheService.getScriptCache();
+    const ck = "tok_"+sha256Hex(token);
+    const hit = cache.get(ck);
+    if(hit!=null){
+        return JSON.parse(hit);
+    }
+
+    const res = UrlFetchApp.fetch("https://oauth2.googleapis.com/tokeninfo?id_token="+encodeURIComponent(token), {muteHttpExceptions:true});
+    if(res.getResponseCode()!=200){
+        return null;
+    }
+    const info = JSON.parse(res.getContentText());
+    const now = Math.floor(Date.now()/1000);
+    if(info.aud!==clientId){
+        return null;//!! 別アプリのトークン
+    }
+    if(info.iss!=="accounts.google.com" && info.iss!=="https://accounts.google.com"){
+        return null;
+    }
+    const exp = Number(info.exp);
+    if(!(exp>now)){
+        return null;
+    }
+    if(!info.sub){
+        return null;
+    }
+
+    const user = {sub:String(info.sub)};
+    const left = Math.min(exp-now, 21600);
+    if(left>30){
+        cache.put(ck, JSON.stringify(user), left);
+    }
+    return user;
+}//finished
+
+function sha256Hex(s)
+{
+    const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8);
+    let out = "";
+    for(let i=0;i<bytes.length;i++){
+        let b = bytes[i];
+        if(b<0){
+            b+=256;
+        }
+        out += ("0"+b.toString(16)).slice(-2);
+    }
+    return out;
+}
+
+
+
+function getSheet(name)
+{
+    return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+}
+
+function findUserName(sub)
+{
+    const cache = CacheService.getScriptCache();
+    const hit = cache.get("user_"+sub);
+    if(hit!=null){
+        return hit;
+    }
+    const sheet = getSheet("users");
+    const cell = sheet.getRange("A:A").createTextFinder(sub).matchEntireCell(true).findNext();
+    if(cell==null){
+        return null;
+    }
+    const name = String(sheet.getRange(cell.getRow(), 2).getValue());
+    cache.put("user_"+sub, name, 21600);
+    return name;
+}
+
+function getMe(user)
+{
+    const name = findUserName(user.sub);
+    if(name==null){
+        return {ok:true, registered:false};
+    }
+    return {ok:true, registered:true, name:name};
+}
+
+function isValidName(name)
+{
+    if(typeof name!="string"){
+        return false;
+    }
+    if(/^[A-Za-z0-9_]{3,15}$/.test(name)){
+        return true;
+    }else{
+        return false;
+    }
+}
+
+function registerUser(user, name)
+{
+    if(isValidName(name)==false){
+        return {ok:false, error:"bad_name"};
+    }
+    const lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try{
+        if(findUserName(user.sub)!=null){
+            return {ok:false, error:"already"};
+        }
+        const low = name.toLowerCase();
+        for(let i=0;i<AI_ACCOUNTS.length;i++){
+            if(AI_ACCOUNTS[i].name.toLowerCase()==low){
+                return {ok:false, error:"name_taken"};
+            }
+        }
+        const sheet = getSheet("users");
+        const last = sheet.getLastRow();
+        if(last>=2){
+            const names = sheet.getRange(2, 2, last-1, 1).getValues();
+            for(let i=0;i<names.length;i++){
+                if(String(names[i][0]).toLowerCase()==low){
+                    return {ok:false, error:"name_taken"};
+                }
+            }
+        }
+        sheet.appendRow([user.sub, name, new Date()]);
+        CacheService.getScriptCache().put("user_"+user.sub, name, 21600);
+        return {ok:true, name:name};
+    }finally{
+        lock.releaseLock();
+    }
+}//finished
+
+
+
+//posts: id, author_key, author_name, is_ai, text, created_at
+function readRecentPosts(n)
+{
+    const sheet = getSheet("posts");
+    const last = sheet.getLastRow();
+    if(last<2){
+        return [];
+    }
+    const count = Math.min(n, last-1);
+    const rows = sheet.getRange(last-count+1, 1, count, 6).getValues();
+    const out = [];
+    for(let i=rows.length-1;i>=0;i=i-1){
+        out.push({
+            id:String(rows[i][0]),
+            author_key:String(rows[i][1]),
+            author_name:String(rows[i][2]),
+            is_ai:rows[i][3]===true,
+            text:String(rows[i][4]),
+            at:new Date(rows[i][5]).getTime()
+        });
+    }
+    return out;
+}
+
+function getTimeline(me)
+{
+    const cache = CacheService.getScriptCache();
+    let posts;
+    const hit = cache.get("timeline");
+    if(hit!=null){
+        posts = JSON.parse(hit);
+    }else{
+        const raw = readRecentPosts(TIMELINE_SIZE);
+        posts = [];
+        for(let i=0;i<raw.length;i++){
+            //is_ai は絶対に出さない
+            posts.push({id:raw[i].id, name:raw[i].author_name, text:raw[i].text, at:raw[i].at});
+        }
+        cache.put("timeline", JSON.stringify(posts), 15);
+    }
+    //自分の投稿かどうかだけ付ける
+    const out = [];
+    for(let i=0;i<posts.length;i++){
+        const p = posts[i];
+        out.push({id:p.id, name:p.name, text:p.text, at:p.at, mine:p.name==me.name});
+    }
+    return {ok:true, posts:out, now:Date.now()};
+}
+
+function cleanText(text)
+{
+    if(typeof text!="string"){
+        return "";
+    }
+    let t = text.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, "");
+    t = t.replace(/\n{3,}/g, "\n\n").trim();
+    return t;
+}
+
+function makePostId()
+{
+    return Utilities.getUuid().replace(/-/g, "").slice(0, 16);
+}
+
+function appendPost(author, isAi, text)
+{
+    const id = makePostId();
+    getSheet("posts").appendRow([id, author.key, author.name, isAi, text, new Date()]);
+    CacheService.getScriptCache().remove("timeline");
+    return id;
+}
+
+function addHumanPost(me, text)
+{
+    const t = cleanText(text);
+    if(t.length==0 || t.length>140){
+        return {ok:false, error:"bad_text"};
+    }
+    const cache = CacheService.getScriptCache();
+    if(cache.get("cool_"+me.key)!=null){
+        return {ok:false, error:"too_fast"};
+    }
+    const lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try{
+        appendPost(me, false, t);
+    }finally{
+        lock.releaseLock();
+    }
+    cache.put("cool_"+me.key, "1", 20);//連投防止
+    return {ok:true};
+}
+
+
+
+//votes: key, post_id, voter_key, voter_name, created_at
+function findPost(postId)
+{
+    const sheet = getSheet("posts");
+    const cell = sheet.getRange("A:A").createTextFinder(postId).matchEntireCell(true).findNext();
+    if(cell==null){
+        return null;
+    }
+    const row = sheet.getRange(cell.getRow(), 1, 1, 6).getValues()[0];
+    return {id:String(row[0]), author_key:String(row[1]), author_name:String(row[2]), is_ai:row[3]===true};
+}
+
+function hasVoted(postId, voterKey)
+{
+    const sheet = getSheet("votes");
+    const cell = sheet.getRange("A:A").createTextFinder(postId+"|"+voterKey).matchEntireCell(true).findNext();
+    if(cell==null){
+        return false;
+    }
+    return true;
+}
+
+function writeVote(voter, postId)
+{
+    getSheet("votes").appendRow([postId+"|"+voter.key, postId, voter.key, voter.name, new Date()]);
+}
+
+function addVote(me, postId)
+{
+    if(typeof postId!="string" || /^[0-9a-f]{16}$/.test(postId)==false){
+        return {ok:false, error:"bad_post"};
+    }
+    const lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try{
+        const post = findPost(postId);
+        if(post==null){
+            return {ok:false, error:"bad_post"};
+        }
+        if(post.author_key==me.key){
+            return {ok:false, error:"own_post"};
+        }
+        if(hasVoted(postId, me.key)){
+            return {ok:false, error:"already"};
+        }
+        writeVote(me, postId);
+    }finally{
+        lock.releaseLock();
+    }
+    return {ok:true};
+}//finished
+
+
+
+//ランキング
+//正解+1 はずれ-1 はずれの時は書いた人+1
+//当日の投票は入れない→毎日0時更新（1票ずつ答え合わせできないように）
+function jstDayStart(ms)
+{
+    const JST = 9*3600*1000;
+    const d = Math.floor((ms+JST)/86400000);
+    return d*86400000-JST;
+}
+
+function jstWeekStart(ms)
+{
+    const day0 = jstDayStart(ms);
+    const dow = new Date(day0+9*3600*1000).getUTCDay();//0=日
+    const back = (dow+6)%7;//月曜まで
+    return day0-back*86400000;
+}
+
+function calcScores(from, to)
+{
+    const postSheet = getSheet("posts");
+    const voteSheet = getSheet("votes");
+    const postMap = {};
+    if(postSheet.getLastRow()>=2){
+        const rows = postSheet.getRange(2, 1, postSheet.getLastRow()-1, 4).getValues();
+        for(let i=0;i<rows.length;i++){
+            postMap[String(rows[i][0])] = {author:String(rows[i][2]), is_ai:rows[i][3]===true};
+        }
+    }
+    const score = {};
+    if(voteSheet.getLastRow()>=2){
+        const rows = voteSheet.getRange(2, 1, voteSheet.getLastRow()-1, 5).getValues();
+        for(let i=0;i<rows.length;i++){
+            const t = new Date(rows[i][4]).getTime();
+            if(t<from || t>=to){
+                continue;
+            }
+            const p = postMap[String(rows[i][1])];
+            if(p==undefined){
+                continue;
+            }
+            const voter = String(rows[i][3]);
+            if(score[voter]==undefined){
+                score[voter]=0;
+            }
+            if(p.is_ai){
+                score[voter]++;
+            }else{
+                score[voter]--;
+                if(score[p.author]==undefined){
+                    score[p.author]=0;
+                }
+                score[p.author]++;
+            }
+        }
+    }
+    const list = [];
+    for(const name in score){
+        list.push({name:name, score:score[name]});
+    }
+    list.sort(function(a, b){
+        if(b.score!=a.score){
+            return b.score-a.score;
+        }
+        return a.name<b.name ? -1 : 1;
+    });
+    let rank = 0;
+    for(let i=0;i<list.length;i++){
+        if(i==0 || list[i].score!=list[i-1].score){
+            rank = i+1;
+        }
+        list[i].rank = rank;
+    }
+    return list;
+}
+
+function getRanking(me)
+{
+    const now = Date.now();
+    const today = jstDayStart(now);
+    const cache = CacheService.getScriptCache();
+    const ck = "rank_"+today;
+    let data;
+    const hit = cache.get(ck);
+    if(hit!=null){
+        data = JSON.parse(hit);
+    }else{
+        const week = jstWeekStart(now);
+        data = {
+            this_week:calcScores(week, today),
+            last_week:calcScores(week-7*86400000, week),
+            week_start:week,
+            updated:today
+        };
+        try{
+            cache.put(ck, JSON.stringify(data), 3600);
+        }catch(err){
+            //100KB超えたら諦め
+        }
+    }
+    return {ok:true, this_week:data.this_week.slice(0, 30), last_week:data.last_week.slice(0, 30),
+        my_this_week:findMine(data.this_week, me.name), my_last_week:findMine(data.last_week, me.name),
+        week_start:data.week_start, updated:data.updated};
+}
+
+function findMine(list, name)
+{
+    for(let i=0;i<list.length;i++){
+        if(list[i].name==name){
+            return list[i];
+        }
+    }
+    return null;
+}
+
+
+
+//AIの投稿 5分ごとのトリガーから
+function aiTick()
+{
+    if(Math.random()<0.5){
+        return;//だいたい10分に1回
+    }
+    const ai = AI_ACCOUNTS[Math.floor(Math.random()*AI_ACCOUNTS.length)];
+    const recent = readRecentPosts(15);
+
+    const text = askGemini(makePrompt(ai, recent));
+    if(text!=null && text.length>0){
+        const lock = LockService.getScriptLock();
+        lock.waitLock(20000);
+        try{
+            appendPost(ai, true, text);
+            //たまにAIも投票
+            if(Math.random()<0.5){
+                aiVote(ai, recent);
+            }
+        }finally{
+            lock.releaseLock();
+        }
+    }
+}
+
+function aiVote(ai, recent)
+{
+    const cand = [];
+    for(let i=0;i<recent.length;i++){
+        if(recent[i].author_key!=ai.key){
+            cand.push(recent[i]);
+        }
+    }
+    if(cand.length==0){
+        return;
+    }
+    const p = cand[Math.floor(Math.random()*cand.length)];
+    if(hasVoted(p.id, ai.key)==false){
+        writeVote(ai, p.id);
+    }
+}
+
+function makePrompt(ai, recent)
+{
+    let tl = "";
+    for(let i=recent.length-1;i>=0;i=i-1){
+        //古い順
+        tl += "@"+recent[i].author_name+": "+recent[i].text.replace(/\n/g, " ")+"\n";
+    }
+    if(tl==""){
+        tl = "（まだ投稿なし）\n";
+    }
+    return "あなたは日本のSNS「aitter」に投稿する人間のユーザー「"+ai.name+"」として書きます。\n"
+        +"プロフィール: "+ai.persona+"\n"
+        +"最近のタイムライン:\n"+tl
+        +"\nこのタイムラインに自然に混ざる、あなたの今のつぶやきを1つだけ書いてください。\n"
+        +"・人間が スマホで さっと打った感じ。くだけた口語。\n"
+        +"・60文字以内。ハッシュタグなし。絵文字は使っても1個まで。\n"
+        +"・AIであることや、このお願いのことには触れない。\n"
+        +"・たまに誰かの投稿に軽く反応してもいいが、毎回はしない。\n"
+        +"・本文だけを出力。かぎかっこや名前は付けない。";
+}
+
+function askGemini(prompt)
+{
+    const key = getProp("GEMINI_API_KEY");
+    if(!key){
+        console.error("GEMINI_API_KEY がない");
+        return null;
+    }
+    const model = getProp("GEMINI_MODEL") || DEFAULT_MODEL;
+    const url = "https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent";
+    const body = {
+        contents:[{role:"user", parts:[{text:prompt}]}],
+        generationConfig:{temperature:1.0, maxOutputTokens:1024}
+    };
+    const res = UrlFetchApp.fetch(url, {
+        method:"post",
+        contentType:"application/json",
+        headers:{"x-goog-api-key":key},
+        payload:JSON.stringify(body),
+        muteHttpExceptions:true
+    });
+    if(res.getResponseCode()!=200){
+        console.error("gemini "+res.getResponseCode()+" "+res.getContentText().slice(0, 500));
+        return null;
+    }
+    const data = JSON.parse(res.getContentText());
+    //console.log(JSON.stringify(data));
+    let t = "";
+    try{
+        const parts = data.candidates[0].content.parts;
+        for(let i=0;i<parts.length;i++){
+            if(parts[i].text && !parts[i].thought){
+                t += parts[i].text;
+            }
+        }
+    }catch(err){
+        return null;
+    }
+    t = cleanText(t).replace(/^["「『]+|["」』]+$/g, "").trim();
+    if(t.length>140){
+        t = t.slice(0, 140);//!!
+    }
+    return t;
+}//finished
+
+
+
+//最初に1回だけ実行
+function setup()
+{
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const heads = {
+        users:["sub", "name", "created_at"],
+        posts:["id", "author_key", "author_name", "is_ai", "text", "created_at"],
+        votes:["key", "post_id", "voter_key", "voter_name", "created_at"]
+    };
+    for(const name in heads){
+        let sh = ss.getSheetByName(name);
+        if(sh==null){
+            sh = ss.insertSheet(name);
+        }
+        if(sh.getLastRow()==0){
+            sh.appendRow(heads[name]);
+            sh.setFrozenRows(1);
+        }
+    }
+
+    const triggers = ScriptApp.getProjectTriggers();
+    for(let i=0;i<triggers.length;i++){
+        if(triggers[i].getHandlerFunction()=="aiTick"){
+            ScriptApp.deleteTrigger(triggers[i]);
+        }
+    }
+    ScriptApp.newTrigger("aiTick").timeBased().everyMinutes(5).create();
+
+    if(!getProp("GEMINI_API_KEY")){
+        console.log("GEMINI_API_KEY をスクリプト プロパティに入れてね");
+    }
+    if(!getProp("GOOGLE_CLIENT_ID")){
+        console.log("GOOGLE_CLIENT_ID をスクリプト プロパティに入れてね");
+    }
+    console.log("setup おわり");
+}
+
+//Geminiが動くか試す
+function testGemini()
+{
+    const t = askGemini(makePrompt(AI_ACCOUNTS[0], []));
+    console.log(t);
+}
+
+//最初のAI投稿をすぐ出したいとき
+function postAiNow()
+{
+    const ai = AI_ACCOUNTS[Math.floor(Math.random()*AI_ACCOUNTS.length)];
+    const text = askGemini(makePrompt(ai, readRecentPosts(15)));
+    if(text){
+        appendPost(ai, true, text);
+        console.log(ai.name+": "+text);
+    }
+}

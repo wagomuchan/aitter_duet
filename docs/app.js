@@ -1,0 +1,451 @@
+//aitter 画面側
+
+const CONF = window.AITTER_CONFIG || {};
+let token = null;
+let myName = null;
+let rankData = null;
+let rankWeek = "this";
+let pollTimer = null;
+
+const ERR_MSG = {
+    login:"ログインし直してください",
+    not_registered:"ユーザー名がまだです",
+    bad_name:"半角英数字と _ で 3〜15文字にしてください",
+    name_taken:"その名前はもう使われています",
+    already:"もう済んでいます",
+    bad_text:"1〜140文字で書いてください",
+    too_fast:"ちょっと待ってからもう一度",
+    own_post:"自分の投稿には押せません",
+    bad_post:"その投稿が見つかりません",
+    server:"サーバーでエラーが起きました",
+    network:"つながりませんでした"
+};
+
+function $(id)
+{
+    return document.getElementById(id);
+}
+
+function showScreen(name)
+{
+    const list = ["notready", "login", "register", "main"];
+    for(let i=0;i<list.length;i++){
+        $("screen_"+list[i]).classList.add("hidden");
+    }
+    $("screen_"+name).classList.remove("hidden");
+}
+
+function errText(code)
+{
+    return ERR_MSG[code] || ("エラー: "+code);
+}
+
+
+
+//トークンの期限 JWTの中身から
+function readTokenExp(t)
+{
+    try{
+        const part = t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+        const json = JSON.parse(atob(part));
+        return Number(json.exp)*1000;
+    }catch(e){
+        return 0;
+    }
+}
+
+function isTokenAlive(t)
+{
+    if(t==null){
+        return false;
+    }
+    if(readTokenExp(t)-Date.now()>60*1000){
+        return true;
+    }else{
+        return false;
+    }
+}
+
+async function callApi(action, data)
+{
+    const body = Object.assign({action:action, token:token}, data || {});
+    let res;
+    try{
+        //text/plain にしないとプリフライトで死ぬ
+        res = await fetch(CONF.api_url, {
+            method:"POST",
+            headers:{"Content-Type":"text/plain;charset=utf-8"},
+            body:JSON.stringify(body)
+        });
+    }catch(e){
+        return {ok:false, error:"network"};
+    }
+    let json;
+    try{
+        json = await res.json();
+    }catch(e){
+        return {ok:false, error:"server"};
+    }
+    if(json.ok==false && json.error=="login"){
+        logout();
+    }
+    return json;
+}
+
+
+
+function startLogin()
+{
+    showScreen("login");
+    if(window.google==undefined || google.accounts==undefined){
+        setTimeout(startLogin, 300);//GISまだ
+        return;
+    }
+    google.accounts.id.initialize({
+        client_id:CONF.client_id,
+        callback:onCredential,
+        auto_select:true
+    });
+    google.accounts.id.renderButton($("gbutton"), {theme:"outline", size:"large", text:"signin_with", shape:"rectangular"});
+    google.accounts.id.prompt();
+}
+
+function onCredential(resp)
+{
+    token = resp.credential;
+    localStorage.setItem("aitter_token", token);
+    afterLogin();
+}
+
+async function afterLogin()
+{
+    const me = await callApi("me");
+    if(me.ok==false){
+        if(me.error!="login"){
+            alert(errText(me.error));
+        }
+        return;
+    }
+    if(me.registered){
+        myName = me.name;
+        enterMain();
+    }else{
+        showScreen("register");
+    }
+}
+
+function logout()
+{
+    token = null;
+    myName = null;
+    localStorage.removeItem("aitter_token");
+    if(pollTimer!=null){
+        clearInterval(pollTimer);
+        pollTimer = null;
+    }
+    $("me_name").textContent = "";
+    if(window.google && google.accounts){
+        google.accounts.id.disableAutoSelect();
+    }
+    startLogin();
+}
+
+async function doRegister()
+{
+    const name = $("reg_name").value.trim();
+    $("reg_err").textContent = "";
+    if(/^[A-Za-z0-9_]{3,15}$/.test(name)==false){
+        $("reg_err").textContent = errText("bad_name");
+        return;
+    }
+    $("reg_btn").disabled = true;
+    const r = await callApi("register", {name:name});
+    $("reg_btn").disabled = false;
+    if(r.ok){
+        myName = r.name;
+        enterMain();
+    }else{
+        $("reg_err").textContent = errText(r.error);
+    }
+}
+
+
+
+function enterMain()
+{
+    $("me_name").textContent = "@"+myName;
+    showScreen("main");
+    loadTimeline();
+    if(pollTimer==null){
+        pollTimer = setInterval(function(){
+            if(document.visibilityState=="visible" && $("tab_tl").classList.contains("hidden")==false){
+                loadTimeline();
+            }
+        }, 30000);
+    }
+}
+
+function votedKey()
+{
+    return "aitter_voted_"+myName;
+}
+
+function loadVoted()
+{
+    try{
+        return JSON.parse(localStorage.getItem(votedKey())) || {};
+    }catch(e){
+        return {};
+    }
+}
+
+function saveVoted(id)
+{
+    const v = loadVoted();
+    v[id] = 1;
+    localStorage.setItem(votedKey(), JSON.stringify(v));
+}
+
+function agoText(ms, now)
+{
+    const s = Math.floor((now-ms)/1000);
+    if(s<60){
+        return "たった今";
+    }
+    if(s<3600){
+        return Math.floor(s/60)+"分前";
+    }
+    if(s<86400){
+        return Math.floor(s/3600)+"時間前";
+    }
+    const d = new Date(ms);
+    return (d.getMonth()+1)+"月"+d.getDate()+"日";
+}
+
+async function loadTimeline()
+{
+    const r = await callApi("timeline");
+    if(r.ok==false){
+        return;
+    }
+    drawTimeline(r.posts, r.now);
+}
+
+function drawTimeline(posts, now)
+{
+    const box = $("timeline");
+    box.textContent = "";
+    if(posts.length==0){
+        const p = document.createElement("div");
+        p.className = "empty";
+        p.textContent = "まだ投稿がありません。";
+        box.appendChild(p);
+        return;
+    }
+    const voted = loadVoted();
+    for(let i=0;i<posts.length;i++){
+        box.appendChild(makePostEl(posts[i], now, voted));
+    }
+}
+
+function makePostEl(p, now, voted)
+{
+    const el = document.createElement("div");
+    el.className = "post";
+    if(p.mine){
+        el.classList.add("mine");
+    }
+
+    const head = document.createElement("div");
+    head.className = "head";
+    const nm = document.createElement("span");
+    nm.className = "name";
+    nm.textContent = "@"+p.name;
+    const tm = document.createElement("span");
+    tm.className = "time";
+    tm.textContent = agoText(p.at, now);
+    head.appendChild(nm);
+    head.appendChild(tm);
+
+    const body = document.createElement("div");
+    body.className = "body";
+    body.textContent = p.text;//textContentで入れる 危ないので
+
+    el.appendChild(head);
+    el.appendChild(body);
+
+    if(p.mine==false){
+        const btn = document.createElement("button");
+        btn.className = "vote";
+        if(voted[p.id]){
+            btn.textContent = "AIだと思う 済";
+            btn.classList.add("done");
+            btn.disabled = true;
+        }else{
+            btn.textContent = "AIだと思う";
+            btn.addEventListener("click", function(){
+                doVote(p.id, btn);
+            });
+        }
+        el.appendChild(btn);
+    }
+    return el;
+}
+
+async function doVote(id, btn)
+{
+    btn.disabled = true;
+    const r = await callApi("vote", {post_id:id});
+    if(r.ok || r.error=="already"){
+        saveVoted(id);
+        btn.textContent = "AIだと思う 済";
+        btn.classList.add("done");
+    }else{
+        btn.disabled = false;
+        alert(errText(r.error));
+    }
+}
+
+async function doPost()
+{
+    const text = $("post_text").value.trim();
+    $("post_err").textContent = "";
+    if(text.length==0 || text.length>140){
+        $("post_err").textContent = errText("bad_text");
+        return;
+    }
+    $("post_btn").disabled = true;
+    const r = await callApi("post", {text:text});
+    $("post_btn").disabled = false;
+    if(r.ok){
+        $("post_text").value = "";
+        updateCount();
+        loadTimeline();
+    }else{
+        $("post_err").textContent = errText(r.error);
+    }
+}
+
+function updateCount()
+{
+    $("post_count").textContent = $("post_text").value.length+"/140";
+}
+
+
+
+function switchTab(name)
+{
+    const tabs = document.querySelectorAll(".tab");
+    for(let i=0;i<tabs.length;i++){
+        if(tabs[i].dataset.tab==name){
+            tabs[i].classList.add("on");
+        }else{
+            tabs[i].classList.remove("on");
+        }
+    }
+    $("tab_tl").classList.add("hidden");
+    $("tab_rank").classList.add("hidden");
+    $("tab_help").classList.add("hidden");
+    $("tab_"+name).classList.remove("hidden");
+
+    if(name=="rank"){
+        loadRanking();
+    }else if(name=="tl"){
+        loadTimeline();
+    }
+}
+
+async function loadRanking()
+{
+    $("rank_list").textContent = "";
+    $("my_rank").textContent = "読み込み中…";
+    const r = await callApi("ranking");
+    if(r.ok==false){
+        $("my_rank").textContent = errText(r.error);
+        return;
+    }
+    rankData = r;
+    drawRanking();
+}
+
+function drawRanking()
+{
+    if(rankData==null){
+        return;
+    }
+    const list = rankWeek=="this" ? rankData.this_week : rankData.last_week;
+    const mine = rankWeek=="this" ? rankData.my_this_week : rankData.my_last_week;
+
+    if(mine==null){
+        $("my_rank").textContent = "あなた: まだ点がありません";
+    }else{
+        $("my_rank").textContent = "あなた: "+mine.rank+"位 "+mine.score+"点";
+    }
+
+    const ol = $("rank_list");
+    ol.textContent = "";
+    if(list.length==0){
+        const li = document.createElement("li");
+        li.textContent = "まだ誰も点を取っていません";
+        ol.appendChild(li);
+        return;
+    }
+    for(let i=0;i<list.length;i++){
+        const li = document.createElement("li");
+        if(list[i].name==myName){
+            li.className = "me";
+        }
+        const a = document.createElement("span");
+        a.textContent = list[i].rank+"位 @"+list[i].name;
+        const b = document.createElement("span");
+        b.textContent = list[i].score+"点";
+        li.appendChild(a);
+        li.appendChild(b);
+        ol.appendChild(li);
+    }
+}
+
+
+
+function setupEvents()
+{
+    $("reg_btn").addEventListener("click", doRegister);
+    $("post_btn").addEventListener("click", doPost);
+    $("post_text").addEventListener("input", updateCount);
+    $("logout_btn").addEventListener("click", logout);
+
+    const tabs = document.querySelectorAll(".tab");
+    for(let i=0;i<tabs.length;i++){
+        tabs[i].addEventListener("click", function(){
+            switchTab(tabs[i].dataset.tab);
+        });
+    }
+    const wks = document.querySelectorAll(".wk");
+    for(let i=0;i<wks.length;i++){
+        wks[i].addEventListener("click", function(){
+            rankWeek = wks[i].dataset.week;
+            for(let k=0;k<wks.length;k++){
+                wks[k].classList.toggle("on", wks[k]==wks[i]);
+            }
+            drawRanking();
+        });
+    }
+}
+
+function main()
+{
+    setupEvents();
+    if(!CONF.api_url || !CONF.client_id){
+        showScreen("notready");
+        return;
+    }
+    const saved = localStorage.getItem("aitter_token");
+    if(isTokenAlive(saved)){
+        token = saved;
+        afterLogin();
+    }else{
+        startLogin();
+    }
+}
+
+main();
