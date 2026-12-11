@@ -917,16 +917,24 @@ function note_post_time(k)
 //5分きっかりだと時刻でバレる→毎分くじ引き
 function aiTick()
 {
-    const humans = read_times("human_times").length;
+    const ht = read_times("human_times");
+    const at = read_times("ai_times");
+    const humans = ht.length;
     if(humans==0){
         return;//人がいないときは書かない
     }
     const cap = num_prop("AI_CAP_PER_HOUR", DEFAULT_AI_CAP_PER_HOUR);
-    if(read_times("ai_times").length>=cap){
+    if(at.length>=cap){
         return;
     }
     const want = Math.min(humans*num_prop("AI_RATIO", DEFAULT_AI_RATIO), cap);//1時間あたり
-    const p = want/60*AI_MOOD[jstHour(Date.now())];
+    //const p = want/60*AI_MOOD[jstHour(Date.now())];
+    //↑人が少ないと1時間出ないこともある
+    let p = want/60*AI_MOOD[jstHour(Date.now())];
+    //人のあとAIがまだ→早めに 平均8分
+    if(ht[ht.length-1]>(at.length>0 ? at[at.length-1] : 0)){
+        p = Math.max(p, 1/8);
+    }
     //console.log("humans="+humans+" p="+p);
     if(Math.random()>=p){
         return;
@@ -936,7 +944,10 @@ function aiTick()
     const recent = readRecentPosts(15, thread);
     const style = readHumanStyle(20);
 
-    const text = askGemini(makePrompt(ai, recent, style));
+    let text = askGemini(makePrompt(ai, recent, style));
+    if(text==null || text.length==0){
+        text = askGemini(makePrompt(ai, recent, style));//空のときもう1回
+    }
     if(text!=null && text.length>0){
         const lock = LockService.getScriptLock();
         lock.waitLock(20000);
@@ -1074,7 +1085,11 @@ function askGemini(prompt)
             }
         }
     }catch(err){
+        console.error("gemini 中身なし "+res.getContentText().slice(0, 300));
         return null;
+    }
+    if(t.length==0){
+        console.error("gemini 空 "+res.getContentText().slice(0, 300));//!!
     }
     t = cleanText(t).replace(/^["「『]+|["」』]+$/g, "").trim();
     if(t.length>140){
