@@ -4,6 +4,7 @@ const CONF = window.AITTER_CONFIG || {};
 //let token = null;
 let myName = null;
 let rankData = null;
+let histData = null;
 let rankWeek = "this";
 let pollTimer = null;
 let threadId = "main";//スレ型にしたらここが変わる
@@ -584,13 +585,87 @@ async function loadRanking()
     $("rank_list").textContent = "";
     $("my_rank").textContent = "";
     $("my_rank").appendChild(loading_el());
+    $("hist_pressed").textContent = "";
+    $("hist_mine").textContent = "";
+    $("hist_pressed").appendChild(loading_el());
+    const hp = aitterApi.history();//同時に聞く
     const r = await aitterApi.ranking();
     if(r.ok==false){
         $("my_rank").textContent = errText(r.error);
+    }else{
+        rankData = r;
+        drawRanking();
+    }
+    const h = await hp;
+    if(h.ok==false){
+        $("hist_pressed").textContent = errText(h.error);
         return;
     }
-    rankData = r;
-    drawRanking();
+    histData = h;
+    drawHistory();
+}
+
+//自分の記録
+function hist_item(no, text, right, rightClass)
+{
+    const d = document.createElement("div");
+    d.className = "hist";
+    const head = document.createElement("div");
+    head.className = "head";
+    const a = document.createElement("span");
+    a.textContent = ">>"+no;
+    const b = document.createElement("span");
+    b.className = rightClass;
+    b.textContent = right;
+    head.appendChild(a);
+    head.appendChild(b);
+    const body = document.createElement("div");
+    body.className = "body";
+    body.textContent = text;//全文
+    d.appendChild(head);
+    d.appendChild(body);
+    return d;
+}
+
+function drawHistory()
+{
+    if(histData==null){
+        return;
+    }
+    const w = rankWeek=="this" ? histData.this_week : histData.last_week;
+    const pb = $("hist_pressed");
+    pb.textContent = "";
+    if(w.pressed.length==0){
+        pb.textContent = "まだありません";
+        pb.className = "small";
+    }else{
+        pb.className = "";
+    }
+    for(let i=0;i<w.pressed.length;i++){
+        const p = w.pressed[i];
+        if(p.hit){
+            pb.appendChild(hist_item(p.no, p.text, "当たり AIだった +1", "hit"));
+        }else{
+            pb.appendChild(hist_item(p.no, p.text, "はずれ 人間だった -1", "miss"));
+        }
+    }
+    const mb = $("hist_mine");
+    mb.textContent = "";
+    if(w.mine.length==0){
+        mb.textContent = "まだありません";
+        mb.className = "small";
+    }else{
+        mb.className = "";
+    }
+    for(let i=0;i<w.mine.length;i++){
+        const m = w.mine[i];
+        const d = hist_item(m.no, m.text, "+"+m.voters.length, "hit");
+        const who = document.createElement("div");
+        who.className = "who";
+        who.textContent = "押した人: "+m.voters.join("、");
+        d.appendChild(who);
+        mb.appendChild(d);
+    }
 }
 
 function drawRanking()
@@ -696,6 +771,7 @@ function setupEvents()
                 wks[k].classList.toggle("on", wks[k]==wks[i]);
             }
             drawRanking();
+            drawHistory();
         });
     }
 }

@@ -78,6 +78,8 @@ function doPost(e)
             return makeJson(addReport(me, req.post_id));
         }else if(req.action=="ranking"){
             return makeJson(getRanking(me));
+        }else if(req.action=="history"){
+            return makeJson(get_history(me));
         }
         return makeJson({ok:false, error:"unknown_action"});
     }catch(err){
@@ -908,6 +910,65 @@ function for_show(list, names, me)
     }
     return out;
 }
+
+//自分の記録 今週と先週
+//押した書き込みの当たりはずれ と AIだと思われた自分の書き込み
+//書いた人は出さない 押した人の名前は書いた本人にだけ
+function get_history(me)
+{
+    const week = jstWeekStart(Date.now());
+    const from = week-7*86400000;
+    const posts = {};
+    const ps = getSheet("posts");
+    if(ps.getLastRow()>=2){
+        const rows = ps.getRange(2, 1, ps.getLastRow()-1, 11).getValues();
+        for(let i=0;i<rows.length;i++){
+            let no = Number(rows[i][7]);
+            if(!(no>0)){
+                no = i+1;//番号なしの古い行
+            }
+            let text = String(rows[i][4]);
+            if(rows[i][10]===true){
+                text = "（通報で隠れた書き込み）";
+            }
+            posts[String(rows[i][0])] = {author:String(rows[i][1]), is_ai:rows[i][3]===true, no:no, text:text};
+        }
+    }
+    const names = load_names();
+    const out = {this_week:{pressed:[], mine:[]}, last_week:{pressed:[], mine:[]}};
+    const mineIdx = {this_week:{}, last_week:{}};
+    const vs = getSheet("votes");
+    if(vs.getLastRow()>=2){
+        const rows = vs.getRange(2, 1, vs.getLastRow()-1, 5).getValues();
+        for(let i=rows.length-1;i>=0;i=i-1){//新しい順
+            const t = new Date(rows[i][4]).getTime();
+            if(t<from){
+                continue;
+            }
+            const wk = t>=week ? "this_week" : "last_week";
+            const p = posts[String(rows[i][1])];
+            if(p==undefined){
+                continue;
+            }
+            const voter = String(rows[i][2]);
+            if(voter==me.key){
+                out[wk].pressed.push({no:p.no, text:p.text, hit:p.is_ai});
+            }else if(p.author==me.key && p.is_ai==false){
+                let nm = names[voter];
+                if(nm==undefined){
+                    nm = String(rows[i][3]) || ANON_NAME;
+                }
+                const id = String(rows[i][1]);
+                if(mineIdx[wk][id]==undefined){
+                    mineIdx[wk][id] = out[wk].mine.length;
+                    out[wk].mine.push({no:p.no, text:p.text, voters:[]});
+                }
+                out[wk].mine[mineIdx[wk][id]].voters.push(nm);
+            }
+        }
+    }
+    return {ok:true, this_week:out.this_week, last_week:out.last_week};
+}//finished
 
 function findMine(list, key)
 {

@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>aitter</title>
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=14">
 <!-- ?v= は直したら数字を上げる 古いのが残るので -->
-<script src="config.js?v=13"></script>
-<script src="forward.js?v=13"></script>
-<script src="api.js?v=13" defer></script>
-<script src="app.js?v=13" defer></script>
+<script src="config.js?v=14"></script>
+<script src="forward.js?v=14"></script>
+<script src="api.js?v=14" defer></script>
+<script src="app.js?v=14" defer></script>
 </head>
 <body>
 <div id="wrap">
@@ -71,6 +71,14 @@
         <p id="name_err" class="small"></p>
         <p class="small">「AIだと思う」を押すとすぐ点に入ります。</p>
         <div id="my_rank"></div>
+        <details id="my_hist">
+            <summary>自分の記録</summary>
+            <h3>自分が押した書き込み</h3>
+            <div id="hist_pressed"></div>
+            <h3>AIだと思われた自分の書き込み</h3>
+            <div id="hist_mine"></div>
+            <p class="small">自分にしか見えません。書いた人の名前はどこにも出ません。</p>
+        </details>
         <ol id="rank_list"></ol>
         <p class="present_note">🎁 輪ゴムちゃんをリアルで知ってる人限定！ 12月14日（月）〜20日（日）の週に1位になった人には、ちょっとしたプレゼントがあるよ</p>
     </div>

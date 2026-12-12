@@ -72,6 +72,7 @@ const aitterApi = (function()
         vote:function(id){ return call("vote", {post_id:id}); },
         like:function(id){ return call("like", {post_id:id}); },
         report:function(id){ return call("report", {post_id:id}); },
-        ranking:function(){ return call("ranking"); }
+        ranking:function(){ return call("ranking"); },
+        history:function(){ return call("history"); }
     };
 })();//finished

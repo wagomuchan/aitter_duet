@@ -219,6 +219,44 @@ input[type=text], textarea{
 #my_rank{
     margin: 8px 0;
 }
+/*自分の記録 開いたときだけ*/
+#my_hist{
+    margin: 8px 0 12px;
+}
+#my_hist summary{
+    cursor: pointer;
+    padding: 6px 0;
+}
+#my_hist h3{
+    font-size: 14px;
+    margin: 12px 0 4px;
+}
+.hist{
+    padding: 8px 0;
+    border-bottom: 1px solid #eee;
+}
+.hist .head{
+    display: flex;
+    justify-content: space-between;
+    color: #333;
+    font-size: 13px;
+}
+.hist .body{
+    margin-top: 2px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.hist .who{
+    margin-top: 2px;
+    color: #666;
+    font-size: 13px;
+}
+.hist .hit{
+    color: #228b22;
+}
+.hist .miss{
+    color: #c0392b;
+}
 #tab_help li{
     margin-bottom: 6px;
 }
